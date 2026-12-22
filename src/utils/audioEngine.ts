@@ -207,12 +207,15 @@ class LungobayAudioEngine {
     const isBikutsi = track.mood === 'bikutsi';
     const isMbole = track.mood === 'mbole';
     const isMakossa = track.mood === 'makossa';
+    const isHipHop = track.mood === 'hiphop';
 
     const kickHit = isBikutsi
       ? step % 3 === 0
-      : isMbole
-        ? step % 4 === 0 || step === 10
-        : step % 4 === 0 || (isMakossa && step === 14);
+      : isHipHop
+        ? step === 0 || step === 6 || step === 10
+        : isMbole
+          ? step % 4 === 0 || step === 10
+          : step % 4 === 0 || (isMakossa && step === 14);
     if (kickHit) {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();

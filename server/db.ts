@@ -12,15 +12,18 @@ import {
   INITIAL_TRACKS,
   INITIAL_WALLET_BALANCE,
 } from '../src/data/catalog';
+import { DEFAULT_FEE_CONFIG } from './fees';
 import type {
   ArtistProfile,
   BeatLicensePrices,
   BeatLicenseTier,
   CatalogItemKind,
+  EmailDeliveryRecord,
   Genre,
   MoMoNetwork,
   PaymentMethod,
   PayoutRecord,
+  PlatformFeeConfig,
   PurchaseRecord,
   ReleaseEP,
   Track,
@@ -55,7 +58,8 @@ export function verifyPassword(password: string, storedHash: string): boolean {
 
 export function maskCameroonPhone(phone: string): string {
   const digits = phone.replace(/\D/g, '');
-  const local = digits.startsWith('237') && digits.length >= 12 ? digits.slice(3, 12) : digits.slice(-9);
+  const local =
+    digits.startsWith('237') && digits.length >= 12 ? digits.slice(3, 12) : digits.slice(-9);
   if (local.length < 6) return phone;
   return `+237 ${local.slice(0, 3)} ••• ${local.slice(-3)}`;
 }
@@ -70,6 +74,13 @@ export function formatShortDate(isoOrDate?: string | Date | null): string {
   return `${day} ${month} · ${hh}:${mm}`;
 }
 
+function ensureColumn(table: string, column: string, definition: string): void {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all() as unknown as Array<{ name: string }>;
+  if (!cols.some((c) => c.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  }
+}
+
 export function initDatabase(): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS users (
@@ -78,6 +89,7 @@ export function initDatabase(): void {
       password_hash TEXT NOT NULL,
       name TEXT NOT NULL,
       role TEXT NOT NULL DEFAULT 'listener',
+      is_admin INTEGER NOT NULL DEFAULT 0,
       city TEXT NOT NULL DEFAULT 'Douala',
       genre_label TEXT NOT NULL DEFAULT 'Afropop',
       bio TEXT NOT NULL DEFAULT '',
@@ -167,6 +179,7 @@ export function initDatabase(): void {
       track_ids TEXT NOT NULL,
       license_tier TEXT,
       amount INTEGER NOT NULL,
+      fapshi_fee INTEGER NOT NULL DEFAULT 0,
       artist_share INTEGER NOT NULL,
       platform_fee INTEGER NOT NULL,
       payment_method TEXT NOT NULL,
@@ -200,11 +213,41 @@ export function initDatabase(): void {
       phone TEXT NOT NULL,
       masked_number TEXT NOT NULL,
       amount INTEGER NOT NULL,
+      fapshi_fee INTEGER NOT NULL DEFAULT 0,
+      momo_fee INTEGER NOT NULL DEFAULT 0,
+      platform_fee INTEGER NOT NULL DEFAULT 0,
+      net_amount INTEGER NOT NULL DEFAULT 0,
       status TEXT NOT NULL DEFAULT 'PROCESSING',
       message TEXT,
       failure_reason TEXT,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       settled_at TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS platform_settings (
+      id TEXT PRIMARY KEY,
+      fapshi_collection_fee_pct REAL NOT NULL DEFAULT 3.0,
+      song_platform_profit_pct REAL NOT NULL DEFAULT 7.0,
+      beat_platform_profit_pct REAL NOT NULL DEFAULT 12.0,
+      fapshi_payout_fee_pct REAL NOT NULL DEFAULT 0.0,
+      mtn_momo_fee_pct REAL NOT NULL DEFAULT 1.5,
+      orange_momo_fee_pct REAL NOT NULL DEFAULT 1.5,
+      platform_payout_fee_pct REAL NOT NULL DEFAULT 0.0,
+      min_payout_xaf INTEGER NOT NULL DEFAULT 500,
+      max_payout_xaf INTEGER NOT NULL DEFAULT 500000,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS email_deliveries (
+      id TEXT PRIMARY KEY,
+      transaction_id TEXT NOT NULL,
+      recipient_email TEXT NOT NULL,
+      item_title TEXT NOT NULL,
+      status TEXT NOT NULL,
+      download_links TEXT NOT NULL,
+      receipt_url TEXT NOT NULL,
+      error_message TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
     CREATE INDEX IF NOT EXISTS idx_tracks_artist ON tracks(artist_id);
@@ -214,132 +257,185 @@ export function initDatabase(): void {
     CREATE INDEX IF NOT EXISTS idx_entitlements_buyer ON entitlements(buyer_token);
     CREATE INDEX IF NOT EXISTS idx_entitlements_user ON entitlements(user_id);
     CREATE INDEX IF NOT EXISTS idx_payouts_artist ON payouts(artist_id);
+    CREATE INDEX IF NOT EXISTS idx_email_deliveries_tx ON email_deliveries(transaction_id);
+  `);
+
+  // Safe migrations for existing databases created prior to fee/admin upgrades
+  ensureColumn('users', 'is_admin', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('transactions', 'fapshi_fee', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('payouts', 'fapshi_fee', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('payouts', 'momo_fee', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('payouts', 'platform_fee', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('payouts', 'net_amount', 'INTEGER NOT NULL DEFAULT 0');
+
+  // Backfill net_amount on legacy seeded payouts
+  db.exec(`
+    UPDATE payouts
+    SET momo_fee = CAST(ROUND(amount * 0.015) AS INTEGER),
+        net_amount = amount - CAST(ROUND(amount * 0.015) AS INTEGER)
+    WHERE net_amount = 0 AND amount > 0
   `);
 
   seedInitialData();
 }
 
 function seedInitialData(): void {
-  const existingUsers = db.prepare('SELECT COUNT(*) as count FROM users').get() as { count: number };
-  if (existingUsers.count === 0) {
-    const demoHash = hashPassword('lungobay2026');
-    const insertUser = db.prepare(`
-      INSERT INTO users (
-        id, email, password_hash, name, role, city, genre_label, bio, avatar,
-        initials, momo_phone, momo_network, verified_momo, monthly_streams,
-        releases_count, wallet_balance, direct_sales_count, direct_sales_revenue
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
+  // 1. Default fee configuration
+  db.prepare(`
+    INSERT OR IGNORE INTO platform_settings (
+      id, fapshi_collection_fee_pct, song_platform_profit_pct, beat_platform_profit_pct,
+      fapshi_payout_fee_pct, mtn_momo_fee_pct, orange_momo_fee_pct,
+      platform_payout_fee_pct, min_payout_xaf, max_payout_xaf
+    ) VALUES ('default', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    DEFAULT_FEE_CONFIG.fapshiCollectionFeePct,
+    DEFAULT_FEE_CONFIG.songPlatformProfitPct,
+    DEFAULT_FEE_CONFIG.beatPlatformProfitPct,
+    DEFAULT_FEE_CONFIG.fapshiPayoutFeePct,
+    DEFAULT_FEE_CONFIG.mtnMomoFeePct,
+    DEFAULT_FEE_CONFIG.orangeMomoFeePct,
+    DEFAULT_FEE_CONFIG.platformPayoutFeePct,
+    DEFAULT_FEE_CONFIG.minPayoutXaf,
+    DEFAULT_FEE_CONFIG.maxPayoutXaf
+  );
 
-    const roleMap: Record<ArtistProfile['role'], string> = {
-      Artist: 'artist',
-      Producer: 'producer',
-      'Artist & Producer': 'artist_producer',
-    };
+  // 2. Ensure Platform Admin user exists
+  const adminHash = hashPassword('admin2026');
+  db.prepare(`
+    INSERT OR IGNORE INTO users (
+      id, email, password_hash, name, role, is_admin, city, genre_label, bio,
+      initials, momo_phone, momo_network, verified_momo, wallet_balance
+    ) VALUES (
+      'admin', 'admin@lungobay.cm', ?, 'Lungobay Admin', 'listener', 1,
+      'Douala', 'Platform Operations', 'Lungobay platform administrator managing fees, artists, and Fapshi payouts.',
+      'LA', '670000000', 'mtn', 1, 0
+    )
+  `).run(adminHash);
 
-    for (const artist of INITIAL_ARTISTS) {
-      const email = `${artist.id}@lungobay.cm`;
-      const isLocko = artist.id === 'locko';
-      const defaultPhone = artist.momoNetwork === 'mtn' ? '670000000' : '690000000';
-      insertUser.run(
-        artist.id,
-        email,
-        demoHash,
-        artist.name,
-        roleMap[artist.role],
-        artist.city,
-        artist.genreLabel,
-        artist.bio,
-        artist.avatar ?? null,
-        artist.initials,
-        defaultPhone,
-        artist.momoNetwork,
-        artist.verifiedMoMo ? 1 : 0,
-        artist.monthlyStreams,
-        artist.releasesCount,
-        isLocko ? INITIAL_WALLET_BALANCE : 85000,
-        isLocko ? INITIAL_ARTIST_DIRECT_SALES : 62,
-        isLocko ? INITIAL_ARTIST_DIRECT_REVENUE : 145000
-      );
-    }
-  }
+  // 3. Ensure all seeded Artists & Producers exist (including Kezzy West & Chaze Black Hero!)
+  const demoHash = hashPassword('lungobay2026');
+  const insertUser = db.prepare(`
+    INSERT OR IGNORE INTO users (
+      id, email, password_hash, name, role, is_admin, city, genre_label, bio, avatar,
+      initials, momo_phone, momo_network, verified_momo, monthly_streams,
+      releases_count, wallet_balance, direct_sales_count, direct_sales_revenue
+    ) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
 
-  const existingEps = db.prepare('SELECT COUNT(*) as count FROM eps').get() as { count: number };
-  if (existingEps.count === 0) {
-    db.prepare(`
-      INSERT INTO eps (
-        id, title, artist, artist_id, city, genre, genre_label, cover,
-        ep_price, single_price, savings_percent, track_ids, description
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      FEATURED_EP.id,
-      FEATURED_EP.title,
-      FEATURED_EP.artist,
-      FEATURED_EP.artistId,
-      FEATURED_EP.city,
-      FEATURED_EP.genre,
-      FEATURED_EP.genreLabel,
-      FEATURED_EP.cover,
-      FEATURED_EP.epPrice,
-      FEATURED_EP.singlePrice,
-      FEATURED_EP.savingsPercent,
-      JSON.stringify(FEATURED_EP.trackIds),
-      FEATURED_EP.description
+  const roleMap: Record<ArtistProfile['role'], string> = {
+    Artist: 'artist',
+    Producer: 'producer',
+    'Artist & Producer': 'artist_producer',
+  };
+
+  for (const artist of INITIAL_ARTISTS) {
+    const email =
+      artist.id === 'kezzy-west'
+        ? 'kezzywest@lungobay.cm'
+        : artist.id === 'chaze-black-hero'
+          ? 'chazeblackhero@lungobay.cm'
+          : `${artist.id}@lungobay.cm`;
+    const isLocko = artist.id === 'locko';
+    const isKezzy = artist.id === 'kezzy-west';
+    const isChaze = artist.id === 'chaze-black-hero';
+    const defaultPhone = artist.momoNetwork === 'mtn' ? '670000000' : '690000000';
+    insertUser.run(
+      artist.id,
+      email,
+      demoHash,
+      artist.name,
+      roleMap[artist.role],
+      artist.city,
+      artist.genreLabel,
+      artist.bio,
+      artist.avatar ?? null,
+      artist.initials,
+      defaultPhone,
+      artist.momoNetwork,
+      artist.verifiedMoMo ? 1 : 0,
+      artist.monthlyStreams,
+      artist.releasesCount,
+      isLocko ? INITIAL_WALLET_BALANCE : isKezzy ? 312000 : isChaze ? 148500 : 85000,
+      isLocko ? INITIAL_ARTIST_DIRECT_SALES : isKezzy ? 474 : isChaze ? 401 : 62,
+      isLocko ? INITIAL_ARTIST_DIRECT_REVENUE : isKezzy ? 1260750 : isChaze ? 180450 : 145000
     );
   }
 
-  const existingTracks = db.prepare('SELECT COUNT(*) as count FROM tracks').get() as { count: number };
-  if (existingTracks.count === 0) {
-    const insertTrack = db.prepare(`
-      INSERT INTO tracks (
-        id, kind, title, artist, artist_id, city, genre, genre_label, album,
-        year, itunes_query, cover, cover_accent, audio_url, duration, duration_sec,
-        price, beat_prices, musical_key, streams, buys, earnings, ep_id,
-        track_number, featured_in_fresh, bpm, key_freq, mood
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
+  // 4. Featured EP
+  db.prepare(`
+    INSERT OR IGNORE INTO eps (
+      id, title, artist, artist_id, city, genre, genre_label, cover,
+      ep_price, single_price, savings_percent, track_ids, description
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    FEATURED_EP.id,
+    FEATURED_EP.title,
+    FEATURED_EP.artist,
+    FEATURED_EP.artistId,
+    FEATURED_EP.city,
+    FEATURED_EP.genre,
+    FEATURED_EP.genreLabel,
+    FEATURED_EP.cover,
+    FEATURED_EP.epPrice,
+    FEATURED_EP.singlePrice,
+    FEATURED_EP.savingsPercent,
+    JSON.stringify(FEATURED_EP.trackIds),
+    FEATURED_EP.description
+  );
 
-    for (const tr of INITIAL_TRACKS) {
-      insertTrack.run(
-        tr.id,
-        tr.kind,
-        tr.title,
-        tr.artist,
-        tr.artistId,
-        tr.city,
-        tr.genre,
-        tr.genreLabel,
-        tr.album ?? null,
-        tr.year ?? null,
-        tr.itunesQuery ?? null,
-        tr.cover ?? null,
-        tr.coverAccent ? JSON.stringify(tr.coverAccent) : null,
-        null,
-        tr.duration,
-        tr.durationSec,
-        tr.price,
-        tr.beatPrices ? JSON.stringify(tr.beatPrices) : null,
-        tr.musicalKey ?? null,
-        tr.streams,
-        tr.buys,
-        tr.earnings,
-        tr.epId ?? null,
-        tr.trackNumber ?? null,
-        tr.featuredInFresh ? 1 : 0,
-        tr.bpm,
-        tr.keyFreq,
-        tr.mood
-      );
-    }
+  // 5. Ensure all catalog tracks & beats exist (including Kezzy West & Chaze Black Hero!)
+  const insertTrack = db.prepare(`
+    INSERT OR IGNORE INTO tracks (
+      id, kind, title, artist, artist_id, city, genre, genre_label, album,
+      year, itunes_query, cover, cover_accent, audio_url, duration, duration_sec,
+      price, beat_prices, musical_key, streams, buys, earnings, ep_id,
+      track_number, featured_in_fresh, bpm, key_freq, mood
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  for (const tr of INITIAL_TRACKS) {
+    insertTrack.run(
+      tr.id,
+      tr.kind,
+      tr.title,
+      tr.artist,
+      tr.artistId,
+      tr.city,
+      tr.genre,
+      tr.genreLabel,
+      tr.album ?? null,
+      tr.year ?? null,
+      tr.itunesQuery ?? null,
+      tr.cover ?? null,
+      tr.coverAccent ? JSON.stringify(tr.coverAccent) : null,
+      null,
+      tr.duration,
+      tr.durationSec,
+      tr.price,
+      tr.beatPrices ? JSON.stringify(tr.beatPrices) : null,
+      tr.musicalKey ?? null,
+      tr.streams,
+      tr.buys,
+      tr.earnings,
+      tr.epId ?? null,
+      tr.trackNumber ?? null,
+      tr.featuredInFresh ? 1 : 0,
+      tr.bpm,
+      tr.keyFreq,
+      tr.mood
+    );
   }
 
-  const existingPayouts = db.prepare('SELECT COUNT(*) as count FROM payouts').get() as { count: number };
+  // 6. Initial Payouts (if empty)
+  const existingPayouts = db.prepare('SELECT COUNT(*) as count FROM payouts').get() as {
+    count: number;
+  };
   if (existingPayouts.count === 0) {
     const insertPayout = db.prepare(`
       INSERT INTO payouts (
         id, external_id, fapshi_trans_id, artist_id, network, phone, masked_number,
-        amount, status, message, created_at, settled_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        amount, fapshi_fee, momo_fee, platform_fee, net_amount, status, message, created_at, settled_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     for (const p of INITIAL_PAYOUTS) {
@@ -352,6 +448,10 @@ function seedInitialData(): void {
         p.network === 'mtn' ? '670000000' : '690000000',
         p.maskedNumber,
         p.amount,
+        p.fapshiFee,
+        p.momoFee,
+        p.platformFee,
+        p.netAmount,
         'SUCCESSFUL',
         'Lungobay artist royalty settlement',
         new Date(Date.now() - 86400_000 * 3).toISOString(),
@@ -361,12 +461,94 @@ function seedInitialData(): void {
   }
 }
 
+export function getPlatformFeeConfig(): PlatformFeeConfig {
+  const row = db.prepare("SELECT * FROM platform_settings WHERE id = 'default'").get() as unknown as
+    | {
+        fapshi_collection_fee_pct: number;
+        song_platform_profit_pct: number;
+        beat_platform_profit_pct: number;
+        fapshi_payout_fee_pct: number;
+        mtn_momo_fee_pct: number;
+        orange_momo_fee_pct: number;
+        platform_payout_fee_pct: number;
+        min_payout_xaf: number;
+        max_payout_xaf: number;
+      }
+    | undefined;
+
+  if (!row) return DEFAULT_FEE_CONFIG;
+  return {
+    fapshiCollectionFeePct: Number(row.fapshi_collection_fee_pct),
+    songPlatformProfitPct: Number(row.song_platform_profit_pct),
+    beatPlatformProfitPct: Number(row.beat_platform_profit_pct),
+    fapshiPayoutFeePct: Number(row.fapshi_payout_fee_pct),
+    mtnMomoFeePct: Number(row.mtn_momo_fee_pct),
+    orangeMomoFeePct: Number(row.orange_momo_fee_pct),
+    platformPayoutFeePct: Number(row.platform_payout_fee_pct),
+    minPayoutXaf: Number(row.min_payout_xaf),
+    maxPayoutXaf: Number(row.max_payout_xaf),
+  };
+}
+
+export function updatePlatformFeeConfig(patch: Partial<PlatformFeeConfig>): PlatformFeeConfig {
+  const cur = getPlatformFeeConfig();
+  const clampPct = (v: unknown, fallback: number, max = 50) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.max(0, Math.min(max, Number(n.toFixed(2)))) : fallback;
+  };
+  const next: PlatformFeeConfig = {
+    fapshiCollectionFeePct: clampPct(patch.fapshiCollectionFeePct, cur.fapshiCollectionFeePct, 25),
+    songPlatformProfitPct: clampPct(patch.songPlatformProfitPct, cur.songPlatformProfitPct, 50),
+    beatPlatformProfitPct: clampPct(patch.beatPlatformProfitPct, cur.beatPlatformProfitPct, 50),
+    fapshiPayoutFeePct: clampPct(patch.fapshiPayoutFeePct, cur.fapshiPayoutFeePct, 20),
+    mtnMomoFeePct: clampPct(patch.mtnMomoFeePct, cur.mtnMomoFeePct, 20),
+    orangeMomoFeePct: clampPct(patch.orangeMomoFeePct, cur.orangeMomoFeePct, 20),
+    platformPayoutFeePct: clampPct(patch.platformPayoutFeePct, cur.platformPayoutFeePct, 20),
+    minPayoutXaf: Math.max(
+      100,
+      Math.min(500000, Math.round(Number(patch.minPayoutXaf ?? cur.minPayoutXaf) || cur.minPayoutXaf))
+    ),
+    maxPayoutXaf: Math.max(
+      100,
+      Math.min(500000, Math.round(Number(patch.maxPayoutXaf ?? cur.maxPayoutXaf) || cur.maxPayoutXaf))
+    ),
+  };
+
+  db.prepare(`
+    UPDATE platform_settings
+    SET fapshi_collection_fee_pct = ?,
+        song_platform_profit_pct = ?,
+        beat_platform_profit_pct = ?,
+        fapshi_payout_fee_pct = ?,
+        mtn_momo_fee_pct = ?,
+        orange_momo_fee_pct = ?,
+        platform_payout_fee_pct = ?,
+        min_payout_xaf = ?,
+        max_payout_xaf = ?,
+        updated_at = datetime('now')
+    WHERE id = 'default'
+  `).run(
+    next.fapshiCollectionFeePct,
+    next.songPlatformProfitPct,
+    next.beatPlatformProfitPct,
+    next.fapshiPayoutFeePct,
+    next.mtnMomoFeePct,
+    next.orangeMomoFeePct,
+    next.platformPayoutFeePct,
+    next.minPayoutXaf,
+    next.maxPayoutXaf
+  );
+
+  return next;
+}
+
 export interface DbUserRow {
   id: string;
   email: string;
   password_hash: string;
   name: string;
   role: string;
+  is_admin: number;
   city: string;
   genre_label: string;
   bio: string;
@@ -431,6 +613,7 @@ export interface DbTransactionRow {
   track_ids: string;
   license_tier: string | null;
   amount: number;
+  fapshi_fee: number;
   artist_share: number;
   platform_fee: number;
   payment_method: string;
@@ -449,15 +632,32 @@ export interface DbPayoutRow {
   external_id: string;
   fapshi_trans_id: string | null;
   artist_id: string;
+  artist_name?: string;
   network: string;
   phone: string;
   masked_number: string;
   amount: number;
+  fapshi_fee: number;
+  momo_fee: number;
+  platform_fee: number;
+  net_amount: number;
   status: string;
   message: string | null;
   failure_reason: string | null;
   created_at: string;
   settled_at: string | null;
+}
+
+export interface DbEmailDeliveryRow {
+  id: string;
+  transaction_id: string;
+  recipient_email: string;
+  item_title: string;
+  status: string;
+  download_links: string;
+  receipt_url: string;
+  error_message: string | null;
+  created_at: string;
 }
 
 export function mapTrackRow(row: DbTrackRow): Track {
@@ -524,11 +724,15 @@ export function mapTransactionToPurchase(row: DbTransactionRow): PurchaseRecord 
     licenseTier: (row.license_tier as BeatLicenseTier) || undefined,
     title: row.title,
     artist: row.artist,
+    artistId: row.artist_id,
     trackIds: JSON.parse(row.track_ids) as string[],
     amount: row.amount,
+    fapshiFee: row.fapshi_fee || 0,
+    platformFee: row.platform_fee || 0,
     artistShare: row.artist_share,
     network: row.payment_method as PaymentMethod,
     phone: row.buyer_phone || row.buyer_email || 'Fapshi',
+    buyerEmail: row.buyer_email ?? undefined,
     purchasedAt: formatShortDate(row.confirmed_at || row.created_at),
     fapshiTransId: row.fapshi_trans_id ?? undefined,
     financialTransId: row.financial_trans_id ?? undefined,
@@ -545,18 +749,38 @@ export function mapPayoutRow(row: DbPayoutRow): PayoutRecord {
   };
   return {
     id: row.id,
+    artistId: row.artist_id,
+    artistName: row.artist_name,
     network: (row.network === 'orange' ? 'orange' : 'mtn') as MoMoNetwork,
     maskedNumber: row.masked_number,
     dateLabel: formatShortDate(row.settled_at || row.created_at),
     amount: row.amount,
+    fapshiFee: row.fapshi_fee || 0,
+    momoFee: row.momo_fee || 0,
+    platformFee: row.platform_fee || 0,
+    netAmount: row.net_amount || Math.max(0, row.amount - (row.fapshi_fee || 0) - (row.momo_fee || 0) - (row.platform_fee || 0)),
     status: statusMap[row.status] || 'Processing',
     fapshiTransId: row.fapshi_trans_id ?? undefined,
     failureReason: row.failure_reason ?? undefined,
   };
 }
 
+export function mapEmailDeliveryRow(row: DbEmailDeliveryRow): EmailDeliveryRecord {
+  return {
+    id: row.id,
+    transactionId: row.transaction_id,
+    recipientEmail: row.recipient_email,
+    itemTitle: row.item_title,
+    status: row.status as EmailDeliveryRecord['status'],
+    downloadLinks: JSON.parse(row.download_links) as EmailDeliveryRecord['downloadLinks'],
+    receiptUrl: row.receipt_url,
+    errorMessage: row.error_message ?? undefined,
+    createdAt: formatShortDate(row.created_at),
+  };
+}
+
 export function getFeaturedEp(): ReleaseEP {
-  const row = db.prepare('SELECT * FROM eps LIMIT 1').get() as
+  const row = db.prepare('SELECT * FROM eps LIMIT 1').get() as unknown as
     | {
         id: string;
         title: string;
@@ -593,7 +817,8 @@ export function getFeaturedEp(): ReleaseEP {
 
 /**
  * Idempotently settles a Fapshi transaction once confirmed as SUCCESSFUL.
- * Unlocks entitlements for all included tracks and credits 90% artist_share to the creator wallet.
+ * Unlocks permanent entitlements for all included tracks and credits creator net share
+ * (after Fapshi collection fee + Lungobay platform profit) to the creator wallet.
  */
 export function settleTransactionIfPaid(
   transactionId: string,

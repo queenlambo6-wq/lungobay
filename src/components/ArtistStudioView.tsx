@@ -17,6 +17,8 @@ import {
   FileAudio,
   Image as ImageIcon,
   Radio,
+  Trash2,
+  Pencil,
 } from 'lucide-react';
 import {
   AuthUser,
@@ -26,6 +28,7 @@ import {
   Genre,
   MoMoNetwork,
   PayoutRecord,
+  PlatformFeeConfig,
   StudioTab,
   Track,
 } from '../types';
@@ -54,6 +57,7 @@ interface ArtistStudioViewProps {
   tracks: Track[];
   payouts: PayoutRecord[];
   fapshiStatus: FapshiGatewayStatus | null;
+  feeConfig: PlatformFeeConfig | null;
   currentTrackId: string;
   isPlaying: boolean;
   initialTab?: StudioTab;
@@ -64,6 +68,7 @@ interface ArtistStudioViewProps {
   onUserUpdated: (user: AuthUser) => void;
   onTrackUploaded: (track: Track) => void;
   onTrackPriceUpdated: (track: Track) => void;
+  onTrackDeleted: (trackId: string) => void;
   onPayoutCompleted: (payout: PayoutRecord, nextWalletBalance: number) => void;
   onRefreshStudio: () => Promise<void>;
   onBackToDiscover: () => void;
@@ -74,6 +79,7 @@ export function ArtistStudioView({
   tracks,
   payouts,
   fapshiStatus,
+  feeConfig,
   currentTrackId,
   isPlaying,
   initialTab = 'overview',
@@ -84,6 +90,7 @@ export function ArtistStudioView({
   onUserUpdated,
   onTrackUploaded,
   onTrackPriceUpdated,
+  onTrackDeleted,
   onPayoutCompleted,
   onRefreshStudio,
   onBackToDiscover,
@@ -98,11 +105,19 @@ export function ArtistStudioView({
   const [withdrawing, setWithdrawing] = useState(false);
   const [toast, setToast] = useState('');
 
-  // Studio MoMo wallet settings
+  // Studio Profile & MoMo wallet settings
   const [editingWallet, setEditingWallet] = useState(false);
+  const [walletNameInput, setWalletNameInput] = useState(user?.name || '');
+  const [walletCityInput, setWalletCityInput] = useState(user?.city || 'Douala');
+  const [walletBioInput, setWalletBioInput] = useState(user?.bio || '');
   const [walletPhoneInput, setWalletPhoneInput] = useState(user?.momoPhone || '670000000');
   const [walletNetInput, setWalletNetInput] = useState<MoMoNetwork>(user?.momoNetwork || 'mtn');
   const [savingWallet, setSavingWallet] = useState(false);
+
+  // Inline track editor
+  const [editingTrackId, setEditingTrackId] = useState<string | null>(null);
+  const [editTrackTitle, setEditTrackTitle] = useState('');
+  const [editTrackCity, setEditTrackCity] = useState('');
 
   // Live Fapshi gateway balances
   const [gwDetails, setGwDetails] = useState<FapshiGatewayStatus | null>(fapshiStatus);
@@ -136,6 +151,9 @@ export function ArtistStudioView({
     if (user) {
       setWithdrawNetwork(user.momoNetwork);
       setWithdrawPhone(user.momoPhone);
+      setWalletNameInput(user.name);
+      setWalletCityInput(user.city || 'Douala');
+      setWalletBioInput(user.bio || '');
       setWalletPhoneInput(user.momoPhone);
       setWalletNetInput(user.momoNetwork);
       setUploadCity(user.city || 'Douala');
@@ -268,6 +286,9 @@ export function ArtistStudioView({
     setSavingWallet(true);
     try {
       const res = await api.updateProfile({
+        name: walletNameInput.trim() || undefined,
+        city: walletCityInput.trim() || undefined,
+        bio: walletBioInput.trim(),
         momoPhone: walletPhoneInput,
         momoNetwork: walletNetInput,
       });
@@ -275,8 +296,8 @@ export function ArtistStudioView({
       setEditingWallet(false);
       showNotice(
         lang === 'fr'
-          ? 'Numéro MoMo de retrait mis à jour.'
-          : 'MoMo payout wallet updated successfully.'
+          ? 'Profil artiste et portefeuille MoMo mis à jour.'
+          : 'Artist profile & MoMo payout wallet updated.'
       );
     } catch (err) {
       showNotice(err instanceof ApiError ? err.message : 'Could not update MoMo wallet.');
@@ -692,14 +713,14 @@ export function ArtistStudioView({
                       </div>
                     </button>
 
-                    <div className="flex items-center gap-3 shrink-0">
+                    <div className="flex items-center gap-2 shrink-0">
                       <select
                         aria-label={`Price for ${track.title}`}
                         value={priceOptions.includes(track.price) ? track.price : priceOptions[1]}
                         onChange={async (e) => {
                           const nextPrice = Number(e.target.value);
                           try {
-                            const res = await api.updateTrackPrice(track.id, nextPrice);
+                            const res = await api.updateTrack(track.id, { price: nextPrice });
                             onTrackPriceUpdated(res.track);
                             showNotice(
                               lang === 'fr'
@@ -718,10 +739,80 @@ export function ArtistStudioView({
                           </option>
                         ))}
                       </select>
+                      <button
+                        type="button"
+                        title="Edit title & city"
+                        onClick={() => {
+                          if (editingTrackId === track.id) {
+                            setEditingTrackId(null);
+                          } else {
+                            setEditingTrackId(track.id);
+                            setEditTrackTitle(track.title);
+                            setEditTrackCity(track.city);
+                          }
+                        }}
+                        className="p-1.5 rounded border border-light-outline-variant text-light-on-surface-variant hover:text-studio-black hover:border-studio-black"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        title="Delete release"
+                        onClick={async () => {
+                          if (!window.confirm(`Delete "${track.title}" from your catalog?`)) return;
+                          try {
+                            await api.deleteTrack(track.id);
+                            onTrackDeleted(track.id);
+                            showNotice(`Deleted "${track.title}".`);
+                          } catch (err) {
+                            showNotice(err instanceof ApiError ? err.message : 'Delete failed.');
+                          }
+                        }}
+                        className="p-1.5 rounded border border-light-outline-variant text-light-on-surface-variant hover:text-studio-red hover:border-studio-red"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
                       <span className="font-mono text-mono-sm text-studio-red font-semibold tabular-nums w-24 text-right">
                         {formatXAF(track.earnings)}
                       </span>
                     </div>
+                    {editingTrackId === track.id && (
+                      <div className="w-full pt-3 mt-2 border-t border-light-outline-variant flex flex-wrap items-center gap-2">
+                        <input
+                          type="text"
+                          value={editTrackTitle}
+                          onChange={(e) => setEditTrackTitle(e.target.value)}
+                          placeholder="Track title"
+                          className="flex-1 min-w-[160px] rounded border border-light-outline-variant px-2.5 py-1.5 font-body text-xs"
+                        />
+                        <input
+                          type="text"
+                          value={editTrackCity}
+                          onChange={(e) => setEditTrackCity(e.target.value)}
+                          placeholder="City"
+                          className="w-28 rounded border border-light-outline-variant px-2.5 py-1.5 font-body text-xs"
+                        />
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              const res = await api.updateTrack(track.id, {
+                                title: editTrackTitle,
+                                city: editTrackCity,
+                              });
+                              onTrackPriceUpdated(res.track);
+                              setEditingTrackId(null);
+                              showNotice(`Saved changes to "${res.track.title}".`);
+                            } catch (err) {
+                              showNotice(err instanceof ApiError ? err.message : 'Save failed.');
+                            }
+                          }}
+                          className="rounded bg-studio-black text-white px-3 py-1.5 font-label text-xs hover:bg-studio-red"
+                        >
+                          Save
+                        </button>
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -857,8 +948,9 @@ export function ArtistStudioView({
                     onChange={(e) => setUploadGenre(e.target.value as Genre)}
                     className="rounded-md border border-light-outline-variant bg-white px-3.5 py-2.5 font-body text-body-md text-light-on-surface"
                   >
+                    <option value="afropop">Afropop / Afrobeats</option>
+                    <option value="hiphop">Hip-Hop / Rap</option>
                     <option value="makossa">Makossa</option>
-                    <option value="afropop">Afropop</option>
                     <option value="bikutsi">Bikutsi</option>
                     <option value="mbole">Mbole</option>
                   </select>
@@ -1005,21 +1097,27 @@ export function ArtistStudioView({
 
               {uploadError && <p className="font-body text-xs text-studio-red">{uploadError}</p>}
 
-              <p className="font-body text-body-md text-light-on-surface-variant">
-                {t('creatorShareNote', {
-                  unit: uploadKind === 'beat' ? t('unitLease') : t('unitDownload'),
-                })}{' '}
-                <strong className="font-mono text-studio-red tabular-nums">
-                  {formatXAF(
-                    Math.round(
-                      Math.max(
-                        0,
-                        Number(uploadKind === 'beat' ? uploadLeasePrice : uploadSongPrice) || 0
-                      ) * 0.9
-                    )
-                  )}
-                </strong>
-              </p>
+              {(() => {
+                const rawUnit = Math.max(
+                  0,
+                  Number(uploadKind === 'beat' ? uploadLeasePrice : uploadSongPrice) || 0
+                );
+                const fPct = feeConfig?.fapshiCollectionFeePct ?? 3;
+                const pPct =
+                  uploadKind === 'beat'
+                    ? (feeConfig?.beatPlatformProfitPct ?? 12)
+                    : (feeConfig?.songPlatformProfitPct ?? 7);
+                const fFee = Math.round((rawUnit * fPct) / 100);
+                const pFee = Math.round((rawUnit * pPct) / 100);
+                const net = Math.max(0, rawUnit - fFee - pFee);
+                return (
+                  <p className="font-body text-body-md text-light-on-surface-variant">
+                    Net creator earnings per {uploadKind === 'beat' ? 'MP3 lease' : 'sale'} (after{' '}
+                    {fPct}% Fapshi + {pPct}% platform fee):{' '}
+                    <strong className="font-mono text-studio-red tabular-nums">{formatXAF(net)}</strong>
+                  </p>
+                );
+              })()}
 
               <button
                 type="submit"
@@ -1076,40 +1174,77 @@ export function ArtistStudioView({
             {editingWallet && (
               <form
                 onSubmit={(e) => void handleSaveWalletSettings(e)}
-                className="rounded-lg bg-white border border-light-outline-variant p-4 flex flex-wrap items-end gap-3"
+                className="rounded-lg bg-white border border-light-outline-variant p-4 flex flex-col gap-3"
               >
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="flex flex-col gap-1">
+                    <label className="font-label text-label-sm text-light-on-surface-variant">
+                      Artist / Studio Name
+                    </label>
+                    <input
+                      type="text"
+                      value={walletNameInput}
+                      onChange={(e) => setWalletNameInput(e.target.value)}
+                      className="rounded-md border border-light-outline-variant bg-white px-3 py-2 font-body text-sm"
+                    />
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <label className="font-label text-label-sm text-light-on-surface-variant">
+                      City
+                    </label>
+                    <input
+                      type="text"
+                      value={walletCityInput}
+                      onChange={(e) => setWalletCityInput(e.target.value)}
+                      className="rounded-md border border-light-outline-variant bg-white px-3 py-2 font-body text-sm"
+                    />
+                  </div>
+                </div>
                 <div className="flex flex-col gap-1">
                   <label className="font-label text-label-sm text-light-on-surface-variant">
-                    Network
-                  </label>
-                  <select
-                    value={walletNetInput}
-                    onChange={(e) => setWalletNetInput(e.target.value as MoMoNetwork)}
-                    className="rounded-md border border-light-outline-variant bg-white px-3 py-2 font-label text-label-sm"
-                  >
-                    <option value="mtn">MTN MoMo</option>
-                    <option value="orange">Orange Money</option>
-                  </select>
-                </div>
-                <div className="flex-1 min-w-[180px] flex flex-col gap-1">
-                  <label className="font-label text-label-sm text-light-on-surface-variant">
-                    Cameroon MoMo Number
+                    Artist Bio
                   </label>
                   <input
-                    type="tel"
-                    value={walletPhoneInput}
-                    onChange={(e) => setWalletPhoneInput(e.target.value)}
-                    placeholder="677412890"
-                    className="rounded-md border border-light-outline-variant bg-white px-3 py-2 font-mono text-mono-sm"
+                    type="text"
+                    value={walletBioInput}
+                    onChange={(e) => setWalletBioInput(e.target.value)}
+                    className="rounded-md border border-light-outline-variant bg-white px-3 py-2 font-body text-sm"
                   />
                 </div>
-                <button
-                  type="submit"
-                  disabled={savingWallet}
-                  className="rounded-md bg-studio-black text-white px-4 py-2 font-label text-label-sm hover:bg-studio-red transition-colors"
-                >
-                  {savingWallet ? 'Saving...' : 'Save Wallet'}
-                </button>
+                <div className="flex flex-wrap items-end gap-3">
+                  <div className="flex flex-col gap-1">
+                    <label className="font-label text-label-sm text-light-on-surface-variant">
+                      MoMo Network
+                    </label>
+                    <select
+                      value={walletNetInput}
+                      onChange={(e) => setWalletNetInput(e.target.value as MoMoNetwork)}
+                      className="rounded-md border border-light-outline-variant bg-white px-3 py-2 font-label text-label-sm"
+                    >
+                      <option value="mtn">MTN MoMo</option>
+                      <option value="orange">Orange Money</option>
+                    </select>
+                  </div>
+                  <div className="flex-1 min-w-[180px] flex flex-col gap-1">
+                    <label className="font-label text-label-sm text-light-on-surface-variant">
+                      Cameroon MoMo Number
+                    </label>
+                    <input
+                      type="tel"
+                      value={walletPhoneInput}
+                      onChange={(e) => setWalletPhoneInput(e.target.value)}
+                      placeholder="677412890"
+                      className="rounded-md border border-light-outline-variant bg-white px-3 py-2 font-mono text-mono-sm"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={savingWallet}
+                    className="rounded-md bg-studio-black text-white px-4 py-2 font-label text-label-sm hover:bg-studio-red transition-colors"
+                  >
+                    {savingWallet ? 'Saving...' : 'Save Profile & Wallet'}
+                  </button>
+                </div>
               </form>
             )}
 
@@ -1199,9 +1334,14 @@ export function ArtistStudioView({
                         )}
                       </div>
                     </div>
-                    <span className="font-mono text-mono-md text-light-on-surface tabular-nums shrink-0">
-                      {formatXAF(p.amount)}
-                    </span>
+                    <div className="text-right shrink-0">
+                      <span className="font-mono text-mono-md text-light-on-surface tabular-nums block">
+                        {formatXAF(p.netAmount)}
+                      </span>
+                      <span className="font-mono text-[11px] text-light-on-surface-variant tabular-nums">
+                        Gross {formatXAF(p.amount)} · Fees {formatXAF(p.fapshiFee + p.momoFee + p.platformFee)}
+                      </span>
+                    </div>
                   </div>
                 ))
               )}
@@ -1376,6 +1516,49 @@ export function ArtistStudioView({
                 <p className="font-body text-xs text-studio-red mt-1">{withdrawError}</p>
               )}
             </div>
+
+            {/* Live Fapshi + MTN/Orange MoMo Withdrawal Fee Calculator */}
+            {(() => {
+              const reqAmt = Math.max(0, parseInt(withdrawAmount || '0', 10) || 0);
+              const fPct = feeConfig?.fapshiPayoutFeePct ?? 0;
+              const mPct =
+                withdrawNetwork === 'orange'
+                  ? (feeConfig?.orangeMomoFeePct ?? 1.5)
+                  : (feeConfig?.mtnMomoFeePct ?? 1.5);
+              const pPct = feeConfig?.platformPayoutFeePct ?? 0;
+              const fFee = Math.round((reqAmt * fPct) / 100);
+              const mFee = Math.round((reqAmt * mPct) / 100);
+              const pFee = Math.round((reqAmt * pPct) / 100);
+              const netSent = Math.max(0, reqAmt - fFee - mFee - pFee);
+              return (
+                <div className="rounded-md bg-light-surface-container-low border border-light-outline-variant p-3.5 flex flex-col gap-1.5 font-mono text-xs">
+                  <div className="flex justify-between text-light-on-surface-variant">
+                    <span>Requested Withdrawal</span>
+                    <span>{formatXAF(reqAmt)}</span>
+                  </div>
+                  <div className="flex justify-between text-light-on-surface-variant">
+                    <span>Fapshi Payout Fee ({fPct}%)</span>
+                    <span>-{formatXAF(fFee)}</span>
+                  </div>
+                  <div className="flex justify-between text-light-on-surface-variant">
+                    <span>
+                      {withdrawNetwork === 'mtn' ? 'MTN MoMo' : 'Orange Money'} Fee ({mPct}%)
+                    </span>
+                    <span>-{formatXAF(mFee)}</span>
+                  </div>
+                  {pPct > 0 && (
+                    <div className="flex justify-between text-light-on-surface-variant">
+                      <span>Platform Fee ({pPct}%)</span>
+                      <span>-{formatXAF(pFee)}</span>
+                    </div>
+                  )}
+                  <div className="flex justify-between text-light-on-surface font-semibold pt-1.5 border-t border-light-outline-variant text-sm">
+                    <span>Net Received on Phone</span>
+                    <span className="text-studio-red">{formatXAF(netSent)}</span>
+                  </div>
+                </div>
+              );
+            })()}
 
             <button
               type="button"

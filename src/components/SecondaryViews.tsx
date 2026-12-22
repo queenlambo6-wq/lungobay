@@ -8,6 +8,8 @@ import {
   BadgeCheck,
   Library,
   ArrowRight,
+  Mail,
+  FileText,
 } from 'lucide-react';
 import { ArtistProfile, PurchaseRecord, Track } from '../types';
 import { formatXAF } from '../data/catalog';
@@ -15,6 +17,7 @@ import { CoverArt } from './CoverArt';
 import { LanguageToggle, useI18n } from '../i18n';
 import { formatPaymentMethodLabel } from '../utils/payment';
 import { downloadPurchaseReceipt } from '../utils/audioEngine';
+import { api, ApiError } from '../api/client';
 
 interface ChartsViewProps {
   tracks: Track[];
@@ -38,7 +41,7 @@ export function ChartsView({
   const { t } = useI18n();
   const [cityFilter, setCityFilter] = useState('All');
   const [kindFilter, setKindFilter] = useState<'all' | 'song' | 'beat'>('all');
-  const cities = ['All', 'Douala', 'Yaoundé', 'Buea', 'Kribi'];
+  const cities = ['All', 'Douala', 'Yaoundé', 'Buea', 'Bamenda', 'Kribi'];
 
   const ranked = [...tracks]
     .filter(
@@ -231,8 +234,36 @@ export function LibraryView({
   onOpenEpCheckout,
   onOpenMobileMenu,
 }: LibraryViewProps) {
-  const { t, tierInfo } = useI18n();
+  const { t, tierInfo, lang } = useI18n();
   const ownedTracks = tracks.filter((tr) => purchasedTrackIds.has(tr.id));
+  const [emailingPurchaseId, setEmailingPurchaseId] = useState<string | null>(null);
+  const [emailInput, setEmailInput] = useState('');
+  const [emailStatusMsg, setEmailStatusMsg] = useState<Record<string, string>>({});
+  const [sendingEmailId, setSendingEmailId] = useState<string | null>(null);
+
+  const handleSendEmailCopy = async (purchase: PurchaseRecord) => {
+    const target = emailInput.trim() || purchase.buyerEmail || '';
+    if (!target || !target.includes('@')) {
+      setEmailStatusMsg((prev) => ({
+        ...prev,
+        [purchase.id]: lang === 'fr' ? 'Entrez une adresse email valide.' : 'Enter a valid email address.',
+      }));
+      return;
+    }
+    setSendingEmailId(purchase.id);
+    try {
+      const res = await api.sendPurchaseEmail(purchase.id, target);
+      setEmailStatusMsg((prev) => ({ ...prev, [purchase.id]: res.message }));
+      setEmailingPurchaseId(null);
+    } catch (err) {
+      setEmailStatusMsg((prev) => ({
+        ...prev,
+        [purchase.id]: err instanceof ApiError ? err.message : 'Email delivery failed.',
+      }));
+    } finally {
+      setSendingEmailId(null);
+    }
+  };
 
   return (
     <main className="p-4 sm:p-6 lg:p-8 pb-28 flex flex-col gap-6 min-w-0">
@@ -335,7 +366,7 @@ export function LibraryView({
                     className="inline-flex items-center gap-1.5 rounded-md bg-studio-black text-white px-4 py-2 font-label text-label-sm hover:bg-studio-red transition-colors whitespace-nowrap shrink-0"
                   >
                     <Download className="w-4 h-4" />
-                    <span>{t('downloadWav')}</span>
+                    <span>{lang === 'fr' ? 'Re-télécharger WAV' : 'Re-download WAV'}</span>
                   </button>
                 </div>
               );
@@ -349,33 +380,81 @@ export function LibraryView({
               </h2>
               <div className="rounded-lg bg-white border border-light-outline-variant divide-y divide-light-outline-variant">
                 {purchases.map((rec) => (
-                  <div key={rec.id} className="p-4 flex items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <p className="font-label text-label-lg text-light-on-surface truncate">
-                        {rec.title} ·{' '}
-                        {rec.itemType === 'ep'
-                          ? t('fullEpLabel')
-                          : rec.itemType === 'beat' && rec.licenseTier
-                            ? tierInfo(rec.licenseTier).name
-                            : t('singleTrackLabel')}
-                      </p>
-                      <p className="font-mono text-mono-sm text-light-on-surface-variant tabular-nums truncate">
-                        {formatPaymentMethodLabel(rec.network, rec.phone)} · {rec.purchasedAt}
-                        {rec.fapshiTransId ? ` · ${rec.fapshiTransId}` : ''}
-                      </p>
+                  <div key={rec.id} className="p-4 flex flex-col gap-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="font-label text-label-lg text-light-on-surface truncate">
+                          {rec.title} ·{' '}
+                          {rec.itemType === 'ep'
+                            ? t('fullEpLabel')
+                            : rec.itemType === 'beat' && rec.licenseTier
+                              ? tierInfo(rec.licenseTier).name
+                              : t('singleTrackLabel')}
+                        </p>
+                        <p className="font-mono text-mono-sm text-light-on-surface-variant tabular-nums truncate">
+                          {formatPaymentMethodLabel(rec.network, rec.phone)} · {rec.purchasedAt}
+                          {rec.fapshiTransId ? ` · ${rec.fapshiTransId}` : ''}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (emailingPurchaseId === rec.id) {
+                              setEmailingPurchaseId(null);
+                            } else {
+                              setEmailingPurchaseId(rec.id);
+                              setEmailInput(rec.buyerEmail && !rec.buyerEmail.endsWith('@lungobay.cm') ? rec.buyerEmail : '');
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 rounded-md bg-light-surface-container-low border border-light-outline-variant px-2.5 py-1 font-label text-label-sm text-light-on-surface hover:bg-studio-black hover:text-white transition-colors"
+                        >
+                          <Mail className="w-3.5 h-3.5" />
+                          <span>{lang === 'fr' ? 'Envoyer par email' : 'Email Copy'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => downloadPurchaseReceipt(rec.id)}
+                          className="inline-flex items-center gap-1 rounded-md bg-light-surface-container-low border border-light-outline-variant px-2.5 py-1 font-label text-label-sm text-light-on-surface hover:bg-studio-black hover:text-white transition-colors"
+                        >
+                          <FileText className="w-3.5 h-3.5" />
+                          <span>Receipt</span>
+                        </button>
+                        <span className="font-mono text-mono-md text-studio-red tabular-nums">
+                          {formatXAF(rec.amount)}
+                        </span>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-3 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => downloadPurchaseReceipt(rec.id)}
-                        className="rounded-md bg-light-surface-container-low border border-light-outline-variant px-2.5 py-1 font-label text-label-sm text-light-on-surface hover:bg-studio-black hover:text-white transition-colors"
-                      >
-                        Receipt
-                      </button>
-                      <span className="font-mono text-mono-md text-studio-red tabular-nums">
-                        {formatXAF(rec.amount)}
-                      </span>
-                    </div>
+
+                    {emailingPurchaseId === rec.id && (
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <input
+                          type="email"
+                          value={emailInput}
+                          onChange={(e) => setEmailInput(e.target.value)}
+                          placeholder="you@example.com"
+                          className="flex-1 min-w-[200px] rounded-md border border-light-outline-variant bg-white px-3 py-1.5 font-body text-xs text-light-on-surface focus:border-studio-black outline-none"
+                        />
+                        <button
+                          type="button"
+                          disabled={sendingEmailId === rec.id}
+                          onClick={() => void handleSendEmailCopy(rec)}
+                          className="rounded-md bg-studio-red text-white px-3.5 py-1.5 font-label text-label-sm hover:bg-studio-red-hover disabled:opacity-60"
+                        >
+                          {sendingEmailId === rec.id
+                            ? '...'
+                            : lang === 'fr'
+                              ? 'Envoyer les liens'
+                              : 'Send Links'}
+                        </button>
+                      </div>
+                    )}
+
+                    {emailStatusMsg[rec.id] && (
+                      <p className="font-body text-xs text-light-on-surface-variant">
+                        {emailStatusMsg[rec.id]}
+                      </p>
+                    )}
                   </div>
                 ))}
               </div>

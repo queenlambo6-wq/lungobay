@@ -13,11 +13,15 @@ import {
   RefreshCw,
   AlertCircle,
   Smartphone,
+  Download,
+  Mail,
+  FileText,
 } from 'lucide-react';
 import {
   AuthUser,
   FapshiGatewayStatus,
   PaymentMethod,
+  PlatformFeeConfig,
   PurchaseRecord,
   ReleaseEP,
   Track,
@@ -27,12 +31,14 @@ import { CoverArt } from './CoverArt';
 import { LanguageToggle, useI18n } from '../i18n';
 import { api, ApiError } from '../api/client';
 import { formatPaymentMethodLabel, isValidCameroonPhone } from '../utils/payment';
+import { downloadPurchaseReceipt, downloadTrackWav } from '../utils/audioEngine';
 
 interface CheckoutViewProps {
   ep: ReleaseEP;
   tracks: Track[];
   user: AuthUser | null;
   fapshiStatus: FapshiGatewayStatus | null;
+  feeConfig: PlatformFeeConfig | null;
   initialOption: 'ep' | 'single';
   currentTrackId: string;
   isPlaying: boolean;
@@ -47,6 +53,7 @@ export function CheckoutView({
   tracks,
   user,
   fapshiStatus,
+  feeConfig,
   initialOption,
   currentTrackId,
   isPlaying,
@@ -71,6 +78,9 @@ export function CheckoutView({
   const [liveStatus, setLiveStatus] = useState<string>('CREATED');
   const [settledPurchase, setSettledPurchase] = useState<PurchaseRecord | null>(null);
   const [checking, setChecking] = useState(false);
+  const [deliveryEmail, setDeliveryEmail] = useState(user?.email || '');
+  const [sendingEmail, setSendingEmail] = useState(false);
+  const [emailNotice, setEmailNotice] = useState('');
 
   const pollRef = useRef<number | null>(null);
 
@@ -101,7 +111,30 @@ export function CheckoutView({
 
   const visibleTracks = option === 'ep' ? epTracks : epTracks.slice(0, 1);
   const totalAmount = option === 'ep' ? ep.epPrice : ep.singlePrice;
-  const artistShare = Math.round(totalAmount * 0.9);
+  const fapshiPct = feeConfig?.fapshiCollectionFeePct ?? 3.0;
+  const platformPct = feeConfig?.songPlatformProfitPct ?? 7.0;
+  const fapshiFee = Math.round((totalAmount * fapshiPct) / 100);
+  const platformFee = Math.round((totalAmount * platformPct) / 100);
+  const artistShare = Math.max(0, totalAmount - fapshiFee - platformFee);
+
+  const handleSendToEmail = async () => {
+    if (!settledPurchase) return;
+    const target = deliveryEmail.trim() || email.trim();
+    if (!target || !target.includes('@')) {
+      setEmailNotice(lang === 'fr' ? 'Entrez une adresse email valide.' : 'Enter a valid email address.');
+      return;
+    }
+    setSendingEmail(true);
+    setEmailNotice('');
+    try {
+      const res = await api.sendPurchaseEmail(settledPurchase.id, target);
+      setEmailNotice(res.message);
+    } catch (err) {
+      setEmailNotice(err instanceof ApiError ? err.message : 'Email delivery failed.');
+    } finally {
+      setSendingEmail(false);
+    }
+  };
 
   const checkStatusOnce = async (txId: string) => {
     setChecking(true);
@@ -573,6 +606,26 @@ export function CheckoutView({
                     {t('ussdHelp')}
                   </p>
                 )}
+
+                <label
+                  htmlFor="checkout-delivery-email"
+                  className="font-label text-label-sm text-light-on-surface-variant mt-2"
+                >
+                  {lang === 'fr'
+                    ? 'Email pour recevoir vos fichiers (optionnel)'
+                    : 'Delivery email for download links (optional)'}
+                </label>
+                <input
+                  id="checkout-delivery-email"
+                  type="email"
+                  value={email}
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    setDeliveryEmail(e.target.value);
+                  }}
+                  placeholder="you@example.com"
+                  className="w-full rounded-md border border-light-outline-variant bg-white px-3.5 py-2 font-body text-body-md text-light-on-surface focus:outline-none focus:border-studio-black"
+                />
               </div>
             )}
 
@@ -703,7 +756,7 @@ export function CheckoutView({
           )}
 
           {status === 'success' && settledPurchase && (
-            <div className="rounded-md bg-studio-black text-white p-4 flex flex-col gap-2.5">
+            <div className="rounded-md bg-studio-black text-white p-4 flex flex-col gap-3">
               <div className="flex items-center gap-2">
                 <CheckCircle2 className="w-5 h-5 text-studio-red shrink-0" />
                 <span className="font-label text-label-lg">
@@ -712,14 +765,63 @@ export function CheckoutView({
                 </span>
               </div>
               <p className="font-body text-body-md text-studio-muted">
-                <strong className="text-white font-semibold">{formatXAF(artistShare)}</strong>{' '}
-                {t('settlesInstantlyTo', { artist: ep.artist })}
+                {lang === 'fr'
+                  ? 'Ajouté dans Mes Achats (écoute & re-téléchargement illimités).'
+                  : 'Added to your Purchased Music library for permanent playback & unlimited re-downloads.'}
               </p>
               {settledPurchase.fapshiTransId && (
                 <p className="font-mono text-[11px] text-studio-muted">
                   Fapshi Ref: {settledPurchase.fapshiTransId}
                 </p>
               )}
+
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                {visibleTracks.map((tr) => (
+                  <button
+                    key={tr.id}
+                    type="button"
+                    onClick={() => downloadTrackWav(tr)}
+                    className="inline-flex items-center gap-1.5 rounded-md bg-studio-red text-white px-3 py-1.5 font-label text-label-sm hover:bg-studio-red-hover"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span className="truncate max-w-[150px]">{tr.title}</span>
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => downloadPurchaseReceipt(settledPurchase.id)}
+                  className="inline-flex items-center gap-1.5 rounded-md bg-studio-elevated border border-studio-border text-white px-3 py-1.5 font-label text-label-sm hover:bg-white hover:text-studio-black"
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  <span>Receipt</span>
+                </button>
+              </div>
+
+              <div className="border-t border-studio-border pt-2.5 flex flex-col gap-2">
+                <span className="font-label text-[11px] text-studio-muted inline-flex items-center gap-1.5">
+                  <Mail className="w-3.5 h-3.5 text-studio-red" />
+                  {lang === 'fr' ? 'Envoyer une copie par email :' : 'Send download links to email:'}
+                </span>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="email"
+                    value={deliveryEmail || email}
+                    onChange={(e) => setDeliveryEmail(e.target.value)}
+                    placeholder="you@example.com"
+                    className="flex-1 min-w-0 rounded-md bg-studio-elevated border border-studio-border px-3 py-1.5 font-body text-xs text-white placeholder:text-studio-muted focus:border-studio-red outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={sendingEmail}
+                    onClick={() => void handleSendToEmail()}
+                    className="rounded-md bg-white text-studio-black px-3 py-1.5 font-label text-label-sm hover:bg-studio-red hover:text-white transition-colors"
+                  >
+                    {sendingEmail ? '...' : 'Send'}
+                  </button>
+                </div>
+                {emailNotice && <p className="font-body text-xs text-studio-muted">{emailNotice}</p>}
+              </div>
+
               <button
                 type="button"
                 onClick={onGoToLibrary}

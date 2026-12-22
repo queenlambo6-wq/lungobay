@@ -9,12 +9,16 @@ import {
   RefreshCw,
   AlertCircle,
   Smartphone,
+  Download,
+  Mail,
+  FileText,
 } from 'lucide-react';
 import {
   AuthUser,
   BeatLicenseTier,
   FapshiGatewayStatus,
   PaymentMethod,
+  PlatformFeeConfig,
   PurchaseRecord,
   Track,
 } from '../types';
@@ -22,23 +26,28 @@ import { formatXAF } from '../data/catalog';
 import { useI18n } from '../i18n';
 import { api, ApiError } from '../api/client';
 import { formatPaymentMethodLabel, isValidCameroonPhone } from '../utils/payment';
+import { downloadPurchaseReceipt, downloadTrackWav } from '../utils/audioEngine';
 
 interface BuyModalProps {
   track: Track | null;
   user: AuthUser | null;
   fapshiStatus: FapshiGatewayStatus | null;
+  feeConfig: PlatformFeeConfig | null;
   onClose: () => void;
   onPurchaseSettled: (purchase: PurchaseRecord) => void;
   onOpenFullCheckout: (track: Track) => void;
+  onGoToLibrary: () => void;
 }
 
 export function BuyModal({
   track,
   user,
   fapshiStatus,
+  feeConfig,
   onClose,
   onPurchaseSettled,
   onOpenFullCheckout,
+  onGoToLibrary,
 }: BuyModalProps) {
   const { t, tierInfo, lang } = useI18n();
   const [method, setMethod] = useState<PaymentMethod>('mtn');
@@ -56,6 +65,11 @@ export function BuyModal({
   const [liveStatus, setLiveStatus] = useState<string>('CREATED');
   const [settledPurchase, setSettledPurchase] = useState<PurchaseRecord | null>(null);
   const [checking, setChecking] = useState(false);
+
+  // Post-purchase email delivery state
+  const [deliveryEmail, setDeliveryEmail] = useState(user?.email || '');
+  const [sendingEmail, setSendingEmail] = useState(false);
+  const [emailNotice, setEmailNotice] = useState('');
 
   const pollRef = useRef<number | null>(null);
 
@@ -77,12 +91,14 @@ export function BuyModal({
     setHostedUrl(null);
     setSettledPurchase(null);
     setLiveStatus('CREATED');
-    if (user?.email) setEmail(user.email);
+    setEmailNotice('');
+    if (user?.email) {
+      setEmail(user.email);
+      setDeliveryEmail(user.email);
+    }
   }, [track, user?.email]);
 
-  useEffect(() => {
-    return () => stopPolling();
-  }, []);
+  useEffect(() => () => stopPolling(), []);
 
   useEffect(() => {
     if (!track) return;
@@ -118,7 +134,6 @@ export function BuyModal({
         );
       }
     } catch (err) {
-      // Keep polling on transient network blips
       if (err instanceof ApiError && err.status === 404) {
         stopPolling();
         setError(err.message);
@@ -145,7 +160,13 @@ export function BuyModal({
     exclusive: Math.round(track.price * 7),
   };
   const finalAmount = isBeat ? beatPrices[licenseTier] : track.price;
-  const creatorShare = Math.round(finalAmount * 0.9);
+  const fapshiPct = feeConfig?.fapshiCollectionFeePct ?? 3.0;
+  const platformPct = isBeat
+    ? (feeConfig?.beatPlatformProfitPct ?? 12.0)
+    : (feeConfig?.songPlatformProfitPct ?? 7.0);
+  const fapshiFee = Math.round((finalAmount * fapshiPct) / 100);
+  const platformFee = Math.round((finalAmount * platformPct) / 100);
+  const creatorShare = Math.max(0, finalAmount - fapshiFee - platformFee);
 
   const handleConfirm = async () => {
     setError('');
@@ -199,6 +220,7 @@ export function BuyModal({
       setPendingTxId(res.transactionId);
       setFapshiTransId(res.fapshiTransId);
       setLiveStatus(res.status);
+      if (email.trim()) setDeliveryEmail(email.trim());
 
       if (res.status === 'SUCCESSFUL' && res.purchase) {
         setSettledPurchase(res.purchase);
@@ -216,6 +238,25 @@ export function BuyModal({
       } else {
         setError('Could not reach Fapshi Mobile Money gateway.');
       }
+    }
+  };
+
+  const handleSendToEmail = async () => {
+    if (!settledPurchase) return;
+    const target = deliveryEmail.trim();
+    if (!target || !target.includes('@')) {
+      setEmailNotice(lang === 'fr' ? 'Entrez une adresse email valide.' : 'Enter a valid email address.');
+      return;
+    }
+    setSendingEmail(true);
+    setEmailNotice('');
+    try {
+      const res = await api.sendPurchaseEmail(settledPurchase.id, target);
+      setEmailNotice(res.message);
+    } catch (err) {
+      setEmailNotice(err instanceof ApiError ? err.message : 'Email delivery failed.');
+    } finally {
+      setSendingEmail(false);
     }
   };
 
@@ -272,7 +313,9 @@ export function BuyModal({
                   {formatPaymentMethodLabel(settledPurchase.network, settledPurchase.phone)}
                 </p>
                 <p className="font-body text-body-md text-studio-muted">
-                  {formatXAF(creatorShare)} · {t('zeroBuyerFeeNote', { creator: track.artist })}
+                  {lang === 'fr'
+                    ? 'Ajouté définitivement dans Mes Achats. Écoutez et re-téléchargez à tout moment.'
+                    : 'Saved permanently to your Purchased Music library — listen anytime & re-download anytime.'}
                 </p>
                 {settledPurchase.fapshiTransId && (
                   <p className="font-mono text-[11px] text-studio-muted mt-1 break-all">
@@ -281,13 +324,78 @@ export function BuyModal({
                 )}
               </div>
             </div>
-            <button
-              type="button"
-              onClick={onClose}
-              className="w-full rounded-md bg-studio-black text-white px-6 py-3 font-label text-label-lg hover:bg-studio-charcoal transition-colors"
-            >
-              {t('done')}
-            </button>
+
+            {/* Direct Download + License Receipt */}
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => downloadTrackWav(track)}
+                className="inline-flex items-center justify-center gap-1.5 rounded-md bg-studio-red text-white px-4 py-2.5 font-label text-label-sm hover:bg-studio-red-hover transition-colors"
+              >
+                <Download className="w-4 h-4" />
+                <span>{lang === 'fr' ? 'Télécharger WAV' : 'Download Now'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => downloadPurchaseReceipt(settledPurchase.id)}
+                className="inline-flex items-center justify-center gap-1.5 rounded-md bg-light-surface-container-low border border-light-outline-variant text-light-on-surface px-4 py-2.5 font-label text-label-sm hover:bg-studio-black hover:text-white transition-colors"
+              >
+                <FileText className="w-4 h-4" />
+                <span>{lang === 'fr' ? 'Licence / Reçu' : 'License / Receipt'}</span>
+              </button>
+            </div>
+
+            {/* Send Copy to Email */}
+            <div className="rounded-md bg-light-surface-container-low border border-light-outline-variant p-3.5 flex flex-col gap-2">
+              <label className="font-label text-label-sm text-light-on-surface flex items-center gap-1.5">
+                <Mail className="w-3.5 h-3.5 text-studio-red" />
+                <span>
+                  {lang === 'fr'
+                    ? 'Recevoir le lien de téléchargement par email'
+                    : 'Send download link & license to email'}
+                </span>
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  type="email"
+                  value={deliveryEmail}
+                  onChange={(e) => setDeliveryEmail(e.target.value)}
+                  placeholder="you@example.com"
+                  className="flex-1 min-w-0 rounded-md border border-light-outline-variant bg-white px-3 py-2 font-body text-xs text-light-on-surface focus:border-studio-black outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={sendingEmail}
+                  onClick={() => void handleSendToEmail()}
+                  className="rounded-md bg-studio-black text-white px-3.5 py-2 font-label text-label-sm hover:bg-studio-red transition-colors disabled:opacity-60 whitespace-nowrap"
+                >
+                  {sendingEmail ? '...' : lang === 'fr' ? 'Envoyer' : 'Send Email'}
+                </button>
+              </div>
+              {emailNotice && (
+                <p className="font-body text-xs text-light-on-surface-variant">{emailNotice}</p>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onGoToLibrary();
+                }}
+                className="flex-1 rounded-md bg-studio-black text-white px-4 py-2.5 font-label text-label-sm hover:bg-studio-charcoal transition-colors"
+              >
+                {t('openPurchasedMusic')}
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-md border border-light-outline-variant px-4 py-2.5 font-label text-label-sm text-light-on-surface hover:bg-light-surface-container-low"
+              >
+                {t('done')}
+              </button>
+            </div>
           </div>
         ) : step === 'awaiting' ? (
           <div className="flex flex-col gap-4">
@@ -312,7 +420,7 @@ export function BuyModal({
                 {hostedUrl
                   ? lang === 'fr'
                     ? 'Une fois le paiement validé sur Fapshi, votre téléchargement se débloque automatiquement.'
-                    : 'Once paid on the Fapshi checkout page, your lossless download unlocks automatically.'
+                    : 'Once paid on the Fapshi checkout page, your lossless download & library access unlock automatically.'
                   : lang === 'fr'
                     ? `Composez votre code PIN sur ${phone}. Vérification Fapshi en temps réel...`
                     : `Enter your Mobile Money PIN on ${phone}. Listening for Fapshi confirmation...`}
@@ -457,29 +565,7 @@ export function BuyModal({
               </div>
             </div>
 
-            {method === 'fapshi' ? (
-              <div className="flex flex-col gap-2">
-                <label
-                  htmlFor="modal-buyer-email"
-                  className="font-label text-label-sm text-light-on-surface-variant"
-                >
-                  {lang === 'fr' ? 'Email pour reçu Fapshi (optionnel)' : 'Email for Fapshi receipt (optional)'}
-                </label>
-                <input
-                  id="modal-buyer-email"
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="fan@lungobay.cm"
-                  className="rounded-md border border-light-outline-variant bg-white px-3.5 py-2.5 font-body text-body-md text-light-on-surface focus:border-studio-black outline-none"
-                />
-                <p className="font-body text-xs text-light-on-surface-variant">
-                  {lang === 'fr'
-                    ? 'Redirige vers la page sécurisée Fapshi (MTN MoMo & Orange Money). Fonctionne immédiatement en Sandbox et en Live.'
-                    : 'Opens official Fapshi Hosted Checkout (MTN MoMo & Orange Money). Works out-of-the-box in both Sandbox and Live.'}
-                </p>
-              </div>
-            ) : (
+            {method !== 'fapshi' && (
               <div className="flex flex-col gap-2">
                 <label
                   htmlFor="modal-momo-phone"
@@ -529,6 +615,26 @@ export function BuyModal({
               </div>
             )}
 
+            {/* Optional delivery email for instant inbox copy */}
+            <div className="flex flex-col gap-1.5">
+              <label
+                htmlFor="modal-buyer-email"
+                className="font-label text-label-sm text-light-on-surface-variant"
+              >
+                {lang === 'fr'
+                  ? 'Email pour recevoir les fichiers + licence (optionnel)'
+                  : 'Delivery email for download link & license (optional)'}
+              </label>
+              <input
+                id="modal-buyer-email"
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@example.com"
+                className="rounded-md border border-light-outline-variant bg-white px-3.5 py-2 font-body text-body-md text-light-on-surface focus:border-studio-black outline-none"
+              />
+            </div>
+
             {error && (
               <div className="rounded-md bg-red-50 border border-red-200 p-3 flex flex-col gap-1.5">
                 <div className="flex items-start gap-2 text-studio-red">
@@ -543,11 +649,24 @@ export function BuyModal({
               </div>
             )}
 
-            <div className="flex items-center gap-2 text-light-on-surface-variant font-label text-label-sm">
-              <ShieldCheck className="w-4 h-4 text-studio-red shrink-0" />
-              <span>
-                90% ({formatXAF(creatorShare)}) {t('zeroBuyerFeeNote', { creator: track.artist })}
-              </span>
+            {/* Transparent Revenue & Fee Split */}
+            <div className="rounded-md bg-light-surface-container-low border border-light-outline-variant p-3 flex flex-col gap-1 text-xs">
+              <div className="flex items-center gap-1.5 font-label text-light-on-surface">
+                <ShieldCheck className="w-3.5 h-3.5 text-studio-red shrink-0" />
+                <span>
+                  {lang === 'fr'
+                    ? 'Téléchargement direct + Email + Bibliothèque permanente'
+                    : 'Direct download + Email copy + Permanent in-app library'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between text-light-on-surface-variant font-mono text-[11px] pt-1">
+                <span>Creator Net ({Math.round(100 - fapshiPct - platformPct)}%)</span>
+                <span className="text-light-on-surface font-semibold">{formatXAF(creatorShare)}</span>
+              </div>
+              <div className="flex items-center justify-between text-light-on-surface-variant font-mono text-[11px]">
+                <span>Fapshi ({fapshiPct}%) + Lungobay ({platformPct}%)</span>
+                <span>{formatXAF(fapshiFee + platformFee)}</span>
+              </div>
             </div>
 
             <button

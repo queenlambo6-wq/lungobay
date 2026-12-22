@@ -1,4 +1,4 @@
-export type Genre = 'afropop' | 'makossa' | 'bikutsi' | 'mbole';
+export type Genre = 'afropop' | 'makossa' | 'bikutsi' | 'mbole' | 'hiphop';
 
 export type AppView =
   | 'discover'
@@ -7,7 +7,8 @@ export type AppView =
   | 'library'
   | 'artists'
   | 'checkout'
-  | 'studio';
+  | 'studio'
+  | 'admin';
 
 export type StudioTab = 'overview' | 'catalog' | 'upload' | 'payouts';
 
@@ -23,6 +24,41 @@ export interface BeatLicensePrices {
   lease: number; // MP3 Lease XAF
   stems: number; // WAV + Trackout Stems XAF
   exclusive: number; // Exclusive Rights XAF
+}
+
+export interface PlatformFeeConfig {
+  fapshiCollectionFeePct: number; // e.g. 3.0% (Fapshi standard collection fee)
+  songPlatformProfitPct: number; // e.g. 7.0% Lungobay net profit on songs/EPs
+  beatPlatformProfitPct: number; // e.g. 12.0% Lungobay net profit on producer beats
+  fapshiPayoutFeePct: number; // e.g. 0.0% (Fapshi payout API fee)
+  mtnMomoFeePct: number; // e.g. 1.5% MTN MoMo withdrawal/cashout fee
+  orangeMomoFeePct: number; // e.g. 1.5% Orange Money withdrawal/cashout fee
+  platformPayoutFeePct: number; // e.g. 0.0% optional platform withdrawal fee
+  minPayoutXaf: number;
+  maxPayoutXaf: number;
+}
+
+export interface SaleFeeBreakdown {
+  grossAmount: number;
+  fapshiCollectionFee: number;
+  platformProfit: number;
+  totalDeducted: number;
+  creatorNetShare: number;
+  fapshiCollectionFeePct: number;
+  platformProfitPct: number;
+  creatorSharePct: number;
+}
+
+export interface WithdrawalFeeBreakdown {
+  requestedAmount: number;
+  fapshiPayoutFee: number;
+  momoOperatorFee: number;
+  platformWithdrawalFee: number;
+  totalFees: number;
+  netPayoutAmount: number;
+  fapshiPayoutFeePct: number;
+  momoOperatorFeePct: number;
+  platformWithdrawalFeePct: number;
 }
 
 export interface Track {
@@ -51,13 +87,13 @@ export interface Track {
   musicalKey?: string;
   streams: number;
   buys: number;
-  earnings: number; // XAF earned by artist/producer
+  earnings: number; // Net XAF earned by artist/producer
   epId?: string;
   trackNumber?: number;
   featuredInFresh?: boolean;
   bpm: number;
   keyFreq: number;
-  mood: 'makossa' | 'afropop' | 'bikutsi' | 'mbole' | 'soul';
+  mood: 'makossa' | 'afropop' | 'bikutsi' | 'mbole' | 'soul' | 'hiphop';
 }
 
 export interface ReleaseEP {
@@ -97,6 +133,7 @@ export interface AuthUser {
   email: string;
   name: string;
   role: 'listener' | 'artist' | 'producer' | 'artist_producer';
+  isAdmin: boolean;
   city: string;
   genreLabel: string;
   bio: string;
@@ -113,10 +150,16 @@ export interface AuthUser {
 
 export interface PayoutRecord {
   id: string;
+  artistId?: string;
+  artistName?: string;
   network: MoMoNetwork;
   maskedNumber: string;
   dateLabel: string;
-  amount: number;
+  amount: number; // Gross requested amount debited from creator wallet
+  fapshiFee: number;
+  momoFee: number;
+  platformFee: number;
+  netAmount: number; // Actual net XAF sent to creator's MoMo wallet
   status: 'Settled' | 'Processing' | 'Failed';
   fapshiTransId?: string;
   failureReason?: string;
@@ -129,15 +172,31 @@ export interface PurchaseRecord {
   licenseTier?: BeatLicenseTier;
   title: string;
   artist: string;
+  artistId?: string;
   trackIds: string[];
   amount: number;
+  fapshiFee: number;
+  platformFee: number; // Lungobay platform net profit
   artistShare: number;
   network: PaymentMethod;
   phone: string;
+  buyerEmail?: string;
   purchasedAt: string;
   fapshiTransId?: string;
   financialTransId?: string;
   status?: string;
+}
+
+export interface EmailDeliveryRecord {
+  id: string;
+  transactionId: string;
+  recipientEmail: string;
+  itemTitle: string;
+  status: 'SENT' | 'QUEUED_SMTP_NOT_CONFIGURED' | 'FAILED';
+  downloadLinks: Array<{ trackId: string; title: string; url: string }>;
+  receiptUrl: string;
+  errorMessage?: string;
+  createdAt: string;
 }
 
 export interface FapshiGatewayStatus {
@@ -146,6 +205,7 @@ export interface FapshiGatewayStatus {
   collectionConfigured: boolean;
   payoutConfigured: boolean;
   webhookSecretConfigured: boolean;
+  smtpConfigured: boolean;
   collectionApiUserMasked: string | null;
   payoutApiUserMasked: string | null;
   webhookUrl: string;

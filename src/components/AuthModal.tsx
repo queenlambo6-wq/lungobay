@@ -60,11 +60,11 @@ export function AuthModal({
     }
   };
 
-  const handleDemoStudioLogin = async () => {
+  const handleQuickDemoLogin = async (demoEmail: string, demoPassword: string) => {
     setError('');
     setBusy(true);
     try {
-      const res = await api.login('locko@lungobay.cm', 'lungobay2026');
+      const res = await api.login(demoEmail, demoPassword);
       onAuthenticated(res.user);
       onClose();
     } catch (err) {
@@ -273,20 +273,44 @@ export function AuthModal({
             <ShieldCheck className="w-4 h-4 text-studio-red shrink-0" />
             <span>
               {lang === 'fr'
-                ? 'Accès rapide au Studio Créateur (compte démo Locko)'
-                : 'Quick access to Creator Studio (Locko seeded account)'}
+                ? 'Accès rapide Admin & Studios Créateurs'
+                : 'Quick Sign-In (Admin & Artist Studios)'}
             </span>
           </div>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={handleDemoStudioLogin}
-            className="w-full rounded-md bg-studio-black text-white px-4 py-2.5 font-label text-label-sm hover:bg-studio-charcoal transition-colors disabled:opacity-60"
-          >
-            {lang === 'fr'
-              ? 'Connexion Studio : Locko (locko@lungobay.cm)'
-              : 'Sign in as Locko Studio (locko@lungobay.cm)'}
-          </button>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleQuickDemoLogin('admin@lungobay.cm', 'admin2026')}
+              className="rounded-md bg-studio-red text-white px-3 py-2 font-label text-xs hover:bg-studio-red-hover transition-colors disabled:opacity-60"
+            >
+              Admin Panel
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleQuickDemoLogin('kezzywest@lungobay.cm', 'lungobay2026')}
+              className="rounded-md bg-studio-black text-white px-3 py-2 font-label text-xs hover:bg-studio-charcoal transition-colors disabled:opacity-60"
+            >
+              Kezzy West Studio
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleQuickDemoLogin('chazeblackhero@lungobay.cm', 'lungobay2026')}
+              className="rounded-md bg-studio-black text-white px-3 py-2 font-label text-xs hover:bg-studio-charcoal transition-colors disabled:opacity-60"
+            >
+              Chaze Black Hero
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleQuickDemoLogin('locko@lungobay.cm', 'lungobay2026')}
+              className="rounded-md bg-light-surface-container-low border border-light-outline-variant text-light-on-surface px-3 py-2 font-label text-xs hover:border-studio-black transition-colors disabled:opacity-60"
+            >
+              Locko Studio
+            </button>
+          </div>
         </div>
       </div>
     </div>

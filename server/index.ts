@@ -6,21 +6,26 @@ import path from 'node:path';
 import express, { Request, Response, NextFunction } from 'express';
 import cookieParser from 'cookie-parser';
 import multer from 'multer';
+import dotenv from 'dotenv';
 import {
   db,
+  DbEmailDeliveryRow,
   DbPayoutRow,
   DbTrackRow,
   DbTransactionRow,
   DbUserRow,
   getFeaturedEp,
+  getPlatformFeeConfig,
   hashPassword,
   initDatabase,
   mapArtistRow,
+  mapEmailDeliveryRow,
   mapPayoutRow,
   mapTrackRow,
   mapTransactionToPurchase,
   maskCameroonPhone,
   settleTransactionIfPaid,
+  updatePlatformFeeConfig,
   verifyPassword,
 } from './db';
 import {
@@ -36,11 +41,11 @@ import {
   sendPayout,
   verifyWebhookSecret,
 } from './fapshi';
+import { calculateSaleBreakdown, calculateWithdrawalBreakdown } from './fees';
+import { sendPurchaseDeliveryEmail, verifySignedDownloadToken } from './mailer';
 import { generateSeedTrackWavBuffer } from './wav';
 import type { AuthUser, BeatLicenseTier, Genre, MoMoNetwork } from '../src/types';
 
-// Also load .env.local if present (common in Vite/AI Studio projects)
-import dotenv from 'dotenv';
 const envLocalPath = path.resolve(process.cwd(), '.env.local');
 if (fs.existsSync(envLocalPath)) {
   dotenv.config({ path: envLocalPath, override: true });
@@ -61,14 +66,11 @@ const BUYER_COOKIE = 'lungobay_buyer';
 
 const uploadStorage = multer.diskStorage({
   destination: (_req, file, cb) => {
-    if (file.fieldname === 'cover') {
-      cb(null, COVER_UPLOAD_DIR);
-    } else {
-      cb(null, AUDIO_UPLOAD_DIR);
-    }
+    cb(null, file.fieldname === 'cover' ? COVER_UPLOAD_DIR : AUDIO_UPLOAD_DIR);
   },
   filename: (_req, file, cb) => {
-    const ext = path.extname(file.originalname || '').toLowerCase().replace(/[^.a-z0-9]/g, '') || '.bin';
+    const ext =
+      path.extname(file.originalname || '').toLowerCase().replace(/[^.a-z0-9]/g, '') || '.bin';
     const safePrefix = file.fieldname === 'cover' ? 'cover' : 'audio';
     cb(null, `${safePrefix}_${Date.now()}_${crypto.randomBytes(6).toString('hex')}${ext}`);
   },
@@ -76,9 +78,7 @@ const uploadStorage = multer.diskStorage({
 
 const uploadMiddleware = multer({
   storage: uploadStorage,
-  limits: {
-    fileSize: 50 * 1024 * 1024, // 50 MB max audio file
-  },
+  limits: { fileSize: 50 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
     if (file.fieldname === 'audio') {
       const ok =
@@ -93,7 +93,8 @@ const uploadMiddleware = multer({
     }
     if (file.fieldname === 'cover') {
       const ok =
-        file.mimetype.startsWith('image/') || /\.(jpg|jpeg|png|webp)$/i.test(file.originalname || '');
+        file.mimetype.startsWith('image/') ||
+        /\.(jpg|jpeg|png|webp)$/i.test(file.originalname || '');
       if (!ok) {
         cb(new Error('Cover art must be JPG, PNG, or WEBP.'));
         return;
@@ -128,6 +129,7 @@ function toAuthUser(row: DbUserRow): AuthUser {
     email: row.email,
     name: row.name,
     role: row.role as AuthUser['role'],
+    isAdmin: row.is_admin === 1,
     city: row.city,
     genreLabel: row.genre_label,
     bio: row.bio,
@@ -146,15 +148,12 @@ function toAuthUser(row: DbUserRow): AuthUser {
 function getSessionUser(req: Request): DbUserRow | null {
   const token = req.cookies?.[SESSION_COOKIE];
   if (!token || typeof token !== 'string') return null;
-  const row = db
-    .prepare(
-      `
-      SELECT u.* FROM sessions s
-      JOIN users u ON u.id = s.user_id
-      WHERE s.token = ? AND s.expires_at > datetime('now')
-    `
-    )
-    .get(token) as DbUserRow | undefined;
+  const row = queryOne<DbUserRow>(
+    `SELECT u.* FROM sessions s
+     JOIN users u ON u.id = s.user_id
+     WHERE s.token = ? AND s.expires_at > datetime('now')`,
+    token
+  );
   return row || null;
 }
 
@@ -202,12 +201,15 @@ function mergeGuestEntitlements(buyerToken: string, userId: string): void {
 
 function getOwnedTrackIds(userId: string | null, buyerToken: string): string[] {
   const rows = userId
-    ? (db
-        .prepare('SELECT DISTINCT track_id FROM entitlements WHERE user_id = ? OR buyer_token = ?')
-        .all(userId, buyerToken) as { track_id: string }[])
-    : (db
-        .prepare('SELECT DISTINCT track_id FROM entitlements WHERE buyer_token = ?')
-        .all(buyerToken) as { track_id: string }[]);
+    ? queryAll<{ track_id: string }>(
+        'SELECT DISTINCT track_id FROM entitlements WHERE user_id = ? OR buyer_token = ?',
+        userId,
+        buyerToken
+      )
+    : queryAll<{ track_id: string }>(
+        'SELECT DISTINCT track_id FROM entitlements WHERE buyer_token = ?',
+        buyerToken
+      );
   return rows.map((r) => r.track_id);
 }
 
@@ -236,10 +238,101 @@ function computeInitials(name: string): string {
   return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
-/**
- * Resolves authoritative server-side pricing for any purchase request.
- * Never trusts client-submitted prices.
- */
+function buildReceiptText(tx: DbTransactionRow): string {
+  return [
+    '====================================================================',
+    '               LUNGOBAY CAMEROON — VERIFIED RECEIPT                 ',
+    '                  Powered by Fapshi MoMo Gateway                    ',
+    '====================================================================',
+    `Receipt ID:            ${tx.id}`,
+    `Order Ref:             ${tx.external_id}`,
+    `Fapshi Transaction ID: ${tx.fapshi_trans_id || 'N/A'}`,
+    `Operator Ref:          ${tx.financial_trans_id || 'Settled via Fapshi'}`,
+    `Status:                ${tx.status}`,
+    `Date Confirmed:        ${tx.confirmed_at || tx.created_at}`,
+    '--------------------------------------------------------------------',
+    `Item:                  ${tx.title}`,
+    `Creator:               ${tx.artist}`,
+    `Type:                  ${tx.item_type.toUpperCase()}${tx.license_tier ? ` (${tx.license_tier.toUpperCase()} LICENSE)` : ''}`,
+    `Gross Amount Paid:     ${tx.amount.toLocaleString('en-US')} XAF`,
+    `Fapshi Gateway Fee:    ${(tx.fapshi_fee || 0).toLocaleString('en-US')} XAF`,
+    `Lungobay Platform Fee: ${(tx.platform_fee || 0).toLocaleString('en-US')} XAF`,
+    `Creator Net Share:     ${tx.artist_share.toLocaleString('en-US')} XAF`,
+    `Payment Channel:       ${tx.payment_method.toUpperCase()} (${tx.buyer_phone || tx.buyer_email || 'Fapshi'})`,
+    '--------------------------------------------------------------------',
+    tx.item_type === 'beat'
+      ? `LICENSE GRANT: Grants the buyer commercial rights under the Lungobay\n"${(tx.license_tier || 'lease').toUpperCase()}" beat license tier for "${tx.title}" by ${tx.artist}.\nYou may stream & re-download anytime from Lungobay -> Purchased Music.`
+      : `OWNERSHIP GRANT: Grants permanent lossless WAV + MP3 access for\n"${tx.title}" by ${tx.artist}. Stream & re-download anytime in Lungobay.`,
+    '====================================================================',
+  ].join('\n');
+}
+
+function streamTrackFile(res: Response, trackRow: DbTrackRow): void {
+  const safeBase = `${trackRow.title}-${trackRow.artist}`
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/(^-|-$)/g, '');
+
+  if (trackRow.audio_url && trackRow.audio_url.startsWith('/uploads/audio/')) {
+    const diskPath = path.join(UPLOADS_ROOT, trackRow.audio_url.replace(/^\/uploads\//, ''));
+    if (fs.existsSync(diskPath)) {
+      const ext = path.extname(diskPath) || '.wav';
+      res.download(diskPath, `${safeBase}${ext}`);
+      return;
+    }
+  }
+
+  const wav = generateSeedTrackWavBuffer(trackRow.key_freq || 220, 5);
+  res.setHeader('Content-Type', 'audio/wav');
+  res.setHeader('Content-Disposition', `attachment; filename="${safeBase}.wav"`);
+  res.send(wav);
+}
+
+async function deliverPurchaseToEmail(tx: DbTransactionRow, recipientEmail: string) {
+  const trackIds = JSON.parse(tx.track_ids) as string[];
+  const tracks = trackIds
+    .map((id) => queryOne<DbTrackRow>('SELECT * FROM tracks WHERE id = ?', id))
+    .filter((r): r is DbTrackRow => Boolean(r))
+    .map((r) => ({ id: r.id, title: r.title }));
+
+  const result = await sendPurchaseDeliveryEmail({
+    toEmail: recipientEmail,
+    buyerName: tx.buyer_name,
+    transactionId: tx.id,
+    fapshiTransId: tx.fapshi_trans_id,
+    itemTitle: tx.title,
+    artistName: tx.artist,
+    itemType: tx.item_type,
+    licenseTier: tx.license_tier,
+    amountXaf: tx.amount,
+    tracks: tracks.length > 0 ? tracks : [{ id: tx.item_id, title: tx.title }],
+  });
+
+  const deliveryId = `eml_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
+  db.prepare(`
+    INSERT INTO email_deliveries (
+      id, transaction_id, recipient_email, item_title, status, download_links, receipt_url, error_message
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    deliveryId,
+    tx.id,
+    recipientEmail,
+    tx.title,
+    result.status,
+    JSON.stringify(result.downloadLinks),
+    result.receiptUrl,
+    result.errorMessage ?? null
+  );
+
+  // Update buyer_email on transaction if not set
+  if (!tx.buyer_email || tx.buyer_email.endsWith('@lungobay.cm')) {
+    db.prepare('UPDATE transactions SET buyer_email = ? WHERE id = ?').run(recipientEmail, tx.id);
+  }
+
+  const row = queryOne<DbEmailDeliveryRow>('SELECT * FROM email_deliveries WHERE id = ?', deliveryId)!;
+  return mapEmailDeliveryRow(row);
+}
+
 function resolvePurchaseItem(params: {
   itemType: 'track' | 'ep' | 'beat';
   itemId: string;
@@ -271,9 +364,7 @@ function resolvePurchaseItem(params: {
     };
   }
 
-  const row = db.prepare('SELECT * FROM tracks WHERE id = ?').get(params.itemId) as
-    | DbTrackRow
-    | undefined;
+  const row = queryOne<DbTrackRow>('SELECT * FROM tracks WHERE id = ?', params.itemId);
   if (!row) {
     throw new FapshiError('Requested track or beat was not found.', 404, 'ITEM_NOT_FOUND');
   }
@@ -314,6 +405,15 @@ function resolvePurchaseItem(params: {
   };
 }
 
+function requireAdmin(req: Request, res: Response, next: NextFunction): void {
+  const authed = asAuthed(req);
+  if (!authed.currentUser || authed.currentUser.is_admin !== 1) {
+    res.status(403).json({ error: 'Administrator privileges required.' });
+    return;
+  }
+  next();
+}
+
 export function createApiApp() {
   const app = express();
 
@@ -321,28 +421,30 @@ export function createApiApp() {
   app.use(express.json({ limit: '2mb' }));
   app.use(cookieParser());
 
-  // Serve uploaded audio and cover art
   app.use('/uploads', express.static(UPLOADS_ROOT));
 
-  // Attach user & buyer cookie context to all /api requests
   app.use('/api', (req: Request, res: Response, next: NextFunction) => {
-    const authed = req as AuthedRequest;
+    const authed = asAuthed(req);
     authed.currentUser = getSessionUser(req);
     authed.buyerToken = ensureBuyerToken(req, res);
     next();
   });
 
   // =========================================================
-  // 1. FAPSHI GATEWAY STATUS & HEALTH
+  // 1. FAPSHI GATEWAY STATUS, HEALTH & FEE CONFIG
   // =========================================================
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, service: 'lungobay-api', fapshi: getPublicGatewayStatus() });
+    res.json({
+      ok: true,
+      service: 'lungobay-api',
+      fapshi: getPublicGatewayStatus(),
+      feeConfig: getPlatformFeeConfig(),
+    });
   });
 
   app.get('/api/fapshi/status', async (req, res) => {
     const baseStatus = getPublicGatewayStatus();
-    const includeBalances = req.query.balances === '1';
-    if (includeBalances) {
+    if (req.query.balances === '1') {
       const [colBal, payBal] = await Promise.all([
         baseStatus.collectionConfigured ? getServiceBalance('collection') : Promise.resolve(null),
         baseStatus.payoutConfigured ? getServiceBalance('payout') : Promise.resolve(null),
@@ -389,15 +491,17 @@ export function createApiApp() {
       purchasedTrackIds,
       purchases,
       payouts,
+      feeConfig: getPlatformFeeConfig(),
       fapshi: getPublicGatewayStatus(),
     });
   });
 
   app.post('/api/tracks/:id/stream', (req, res) => {
     const trackId = req.params.id;
-    const track = db.prepare('SELECT id, artist_id, streams FROM tracks WHERE id = ?').get(trackId) as
-      | { id: string; artist_id: string; streams: number }
-      | undefined;
+    const track = queryOne<{ id: string; artist_id: string; streams: number }>(
+      'SELECT id, artist_id, streams FROM tracks WHERE id = ?',
+      trackId
+    );
     if (!track) {
       res.status(404).json({ error: 'Track not found.' });
       return;
@@ -411,14 +515,12 @@ export function createApiApp() {
   // 3. AUTHENTICATION & CREATOR PROFILE
   // =========================================================
   app.get('/api/auth/me', (req, res) => {
-    const authed = req as AuthedRequest;
-    res.json({
-      user: authed.currentUser ? toAuthUser(authed.currentUser) : null,
-    });
+    const authed = asAuthed(req);
+    res.json({ user: authed.currentUser ? toAuthUser(authed.currentUser) : null });
   });
 
   app.post('/api/auth/register', (req, res) => {
-    const authed = req as AuthedRequest;
+    const authed = asAuthed(req);
     const { email, password, name, role, city, momoPhone, momoNetwork } = req.body || {};
 
     if (!email || typeof email !== 'string' || !email.includes('@')) {
@@ -446,7 +548,10 @@ export function createApiApp() {
     if (momoPhone && typeof momoPhone === 'string' && momoPhone.trim()) {
       try {
         cleanPhone = normalizeCameroonPhone(momoPhone);
-        cleanNetwork = momoNetwork === 'orange' || momoNetwork === 'mtn' ? momoNetwork : detectNetworkFromPhone(cleanPhone);
+        cleanNetwork =
+          momoNetwork === 'orange' || momoNetwork === 'mtn'
+            ? momoNetwork
+            : detectNetworkFromPhone(cleanPhone);
       } catch (err) {
         res.status(400).json({ error: err instanceof Error ? err.message : 'Invalid Cameroon phone.' });
         return;
@@ -461,9 +566,9 @@ export function createApiApp() {
 
     db.prepare(`
       INSERT INTO users (
-        id, email, password_hash, name, role, city, genre_label, bio,
+        id, email, password_hash, name, role, is_admin, city, genre_label, bio,
         initials, momo_phone, momo_network, verified_momo
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+      ) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, 1)
     `).run(
       userId,
       normalizedEmail,
@@ -471,10 +576,10 @@ export function createApiApp() {
       safeName,
       safeRole,
       safeCity,
-      safeRole === 'producer' ? 'Afropop · Makossa Beats' : 'Afropop · Makossa',
+      safeRole === 'producer' ? 'Afrobeats · Makossa Beats' : 'Afropop · Hip-Hop',
       safeRole === 'listener'
         ? 'Cameroonian music supporter on Lungobay.'
-        : `Independent creator based in ${safeCity} receiving 90% direct MoMo payouts via Fapshi.`,
+        : `Independent creator based in ${safeCity} receiving direct MoMo payouts via Fapshi.`,
       computeInitials(safeName),
       cleanPhone,
       cleanNetwork
@@ -488,16 +593,17 @@ export function createApiApp() {
   });
 
   app.post('/api/auth/login', (req, res) => {
-    const authed = req as AuthedRequest;
+    const authed = asAuthed(req);
     const { email, password } = req.body || {};
     if (!email || !password) {
       res.status(400).json({ error: 'Email and password are required.' });
       return;
     }
 
-    const row = db
-      .prepare('SELECT * FROM users WHERE email = ?')
-      .get(String(email).trim().toLowerCase()) as DbUserRow | undefined;
+    const row = queryOne<DbUserRow>(
+      'SELECT * FROM users WHERE email = ?',
+      String(email).trim().toLowerCase()
+    );
 
     if (!row || !verifyPassword(String(password), row.password_hash)) {
       res.status(401).json({ error: 'Invalid email or password.' });
@@ -519,12 +625,12 @@ export function createApiApp() {
   });
 
   app.patch('/api/auth/profile', (req, res) => {
-    const authed = req as AuthedRequest;
+    const authed = asAuthed(req);
     if (!authed.currentUser) {
       res.status(401).json({ error: 'Please sign in first.' });
       return;
     }
-    const { name, city, bio, momoPhone, momoNetwork, role } = req.body || {};
+    const { name, city, bio, momoPhone, momoNetwork, role, genreLabel } = req.body || {};
     let cleanPhone = authed.currentUser.momo_phone;
     let cleanNetwork = authed.currentUser.momo_network;
 
@@ -542,18 +648,25 @@ export function createApiApp() {
 
     const validRoles = ['listener', 'artist', 'producer', 'artist_producer'];
     const nextRole = validRoles.includes(role) ? role : authed.currentUser.role;
-    const nextName = typeof name === 'string' && name.trim().length >= 2 ? name.trim() : authed.currentUser.name;
-    const nextCity = typeof city === 'string' && city.trim() ? city.trim() : authed.currentUser.city;
+    const nextName =
+      typeof name === 'string' && name.trim().length >= 2 ? name.trim() : authed.currentUser.name;
+    const nextCity =
+      typeof city === 'string' && city.trim() ? city.trim() : authed.currentUser.city;
     const nextBio = typeof bio === 'string' ? bio.trim() : authed.currentUser.bio;
+    const nextGenre =
+      typeof genreLabel === 'string' && genreLabel.trim()
+        ? genreLabel.trim()
+        : authed.currentUser.genre_label;
 
     db.prepare(`
       UPDATE users
-      SET name = ?, city = ?, bio = ?, momo_phone = ?, momo_network = ?, role = ?, initials = ?
+      SET name = ?, city = ?, bio = ?, genre_label = ?, momo_phone = ?, momo_network = ?, role = ?, initials = ?
       WHERE id = ?
     `).run(
       nextName,
       nextCity,
       nextBio,
+      nextGenre,
       cleanPhone,
       cleanNetwork,
       nextRole,
@@ -566,33 +679,31 @@ export function createApiApp() {
   });
 
   // =========================================================
-  // 4. REAL FAPSHI COLLECTION PAYMENTS (DIRECT PAY + HOSTED)
+  // 4. REAL FAPSHI COLLECTION PAYMENTS WITH PROFIT & FEE SPLIT
   // =========================================================
   app.post('/api/payments/direct-pay', async (req, res) => {
-    const authed = req as AuthedRequest;
+    const authed = asAuthed(req);
     try {
       const { itemType, itemId, licenseTier, phone, network, email, payerName } = req.body || {};
-      const item = resolvePurchaseItem({
-        itemType,
-        itemId,
-        licenseTier,
-      });
+      const item = resolvePurchaseItem({ itemType, itemId, licenseTier });
 
       const localPhone = normalizeCameroonPhone(String(phone || ''));
       const resolvedNetwork: MoMoNetwork =
         network === 'orange' || network === 'mtn' ? network : detectNetworkFromPhone(localPhone);
 
+      const feeCfg = getPlatformFeeConfig();
+      const split = calculateSaleBreakdown(item.amount, item.itemType, feeCfg);
+
       const txId = `tx_${crypto.randomUUID().replace(/-/g, '').slice(0, 14)}`;
       const externalId = `lb_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
-      const artistShare = Math.round(item.amount * 0.9);
-      const platformFee = item.amount - artistShare;
 
+      const explicitEmail = typeof email === 'string' && email.includes('@') ? email.trim() : '';
       const payerEmail =
-        (typeof email === 'string' && email.trim()) ||
-        authed.currentUser?.email ||
-        `buyer_${localPhone}@lungobay.cm`;
+        explicitEmail || authed.currentUser?.email || `buyer_${localPhone}@lungobay.cm`;
       const safePayerName =
-        (typeof payerName === 'string' && payerName.trim()) || authed.currentUser?.name || 'Lungobay Fan';
+        (typeof payerName === 'string' && payerName.trim()) ||
+        authed.currentUser?.name ||
+        'Lungobay Fan';
 
       const fapshiRes = await createDirectPay({
         amount: item.amount,
@@ -611,8 +722,8 @@ export function createApiApp() {
         INSERT INTO transactions (
           id, external_id, fapshi_trans_id, user_id, buyer_token, buyer_email, buyer_name,
           buyer_phone, item_type, item_id, title, artist, artist_id, track_ids, license_tier,
-          amount, artist_share, platform_fee, payment_method, fapshi_mode, status
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'direct', ?)
+          amount, fapshi_fee, artist_share, platform_fee, payment_method, fapshi_mode, status
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'direct', ?)
       `).run(
         txId,
         externalId,
@@ -629,17 +740,20 @@ export function createApiApp() {
         item.artistId,
         JSON.stringify(item.trackIds),
         item.licenseTier,
-        item.amount,
-        artistShare,
-        platformFee,
+        split.grossAmount,
+        split.fapshiCollectionFee,
+        split.creatorNetShare,
+        split.platformProfit,
         resolvedNetwork,
         initialStatus
       );
 
-      // If sandbox settled immediately, run settlement right away
       let finalTx = queryOne<DbTransactionRow>('SELECT * FROM transactions WHERE id = ?', txId)!;
       if (initialStatus === 'SUCCESSFUL') {
         finalTx = settleTransactionIfPaid(txId, 'SUCCESSFUL') || finalTx;
+        if (explicitEmail) {
+          void deliverPurchaseToEmail(finalTx, explicitEmail).catch(() => {});
+        }
       }
 
       res.status(201).json({
@@ -648,10 +762,13 @@ export function createApiApp() {
         fapshiTransId: finalTx.fapshi_trans_id,
         status: finalTx.status,
         amount: finalTx.amount,
+        fapshiFee: finalTx.fapshi_fee,
+        platformFee: finalTx.platform_fee,
         artistShare: finalTx.artist_share,
         phone: finalTx.buyer_phone,
         network: resolvedNetwork,
-        message: fapshiRes.message || 'Mobile Money prompt sent to your phone. Enter your PIN to approve.',
+        message:
+          fapshiRes.message || 'Mobile Money prompt sent to your phone. Enter your PIN to approve.',
         purchase: finalTx.status === 'SUCCESSFUL' ? mapTransactionToPurchase(finalTx) : undefined,
       });
     } catch (err) {
@@ -664,23 +781,22 @@ export function createApiApp() {
   });
 
   app.post('/api/payments/initiate-pay', async (req, res) => {
-    const authed = req as AuthedRequest;
+    const authed = asAuthed(req);
     try {
       const { itemType, itemId, licenseTier, email } = req.body || {};
-      const item = resolvePurchaseItem({
-        itemType,
-        itemId,
-        licenseTier,
-      });
+      const item = resolvePurchaseItem({ itemType, itemId, licenseTier });
+
+      const feeCfg = getPlatformFeeConfig();
+      const split = calculateSaleBreakdown(item.amount, item.itemType, feeCfg);
 
       const cfg = getFapshiConfig();
       const txId = `tx_${crypto.randomUUID().replace(/-/g, '').slice(0, 14)}`;
       const externalId = `lb_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
-      const artistShare = Math.round(item.amount * 0.9);
-      const platformFee = item.amount - artistShare;
 
       const payerEmail =
-        (typeof email === 'string' && email.trim()) || authed.currentUser?.email || undefined;
+        (typeof email === 'string' && email.includes('@') && email.trim()) ||
+        authed.currentUser?.email ||
+        undefined;
       const redirectUrl = `${cfg.appUrl}/?fapshi_tx=${encodeURIComponent(txId)}`;
 
       const fapshiRes = await createHostedPay({
@@ -696,8 +812,8 @@ export function createApiApp() {
         INSERT INTO transactions (
           id, external_id, fapshi_trans_id, user_id, buyer_token, buyer_email, buyer_name,
           buyer_phone, item_type, item_id, title, artist, artist_id, track_ids, license_tier,
-          amount, artist_share, platform_fee, payment_method, fapshi_mode, checkout_url, status
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'fapshi', 'hosted', ?, 'CREATED')
+          amount, fapshi_fee, artist_share, platform_fee, payment_method, fapshi_mode, checkout_url, status
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'fapshi', 'hosted', ?, 'CREATED')
       `).run(
         txId,
         externalId,
@@ -714,9 +830,10 @@ export function createApiApp() {
         item.artistId,
         JSON.stringify(item.trackIds),
         item.licenseTier,
-        item.amount,
-        artistShare,
-        platformFee,
+        split.grossAmount,
+        split.fapshiCollectionFee,
+        split.creatorNetShare,
+        split.platformProfit,
         fapshiRes.link
       );
 
@@ -726,41 +843,53 @@ export function createApiApp() {
         fapshiTransId: fapshiRes.transId,
         checkoutUrl: fapshiRes.link,
         status: 'CREATED',
-        amount: item.amount,
-        artistShare,
+        amount: split.grossAmount,
+        fapshiFee: split.fapshiCollectionFee,
+        platformFee: split.platformProfit,
+        artistShare: split.creatorNetShare,
       });
     } catch (err) {
       if (err instanceof FapshiError) {
         res.status(err.statusCode).json({ error: err.message, code: err.code, details: err.details });
         return;
       }
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Hosted checkout initiation failed.' });
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Hosted checkout initiation failed.',
+      });
     }
   });
 
   app.get('/api/payments/:id/status', async (req, res) => {
     const authed = asAuthed(req);
     try {
-      const tx = db
-        .prepare('SELECT * FROM transactions WHERE id = ? OR fapshi_trans_id = ?')
-        .get(req.params.id, req.params.id) as DbTransactionRow | undefined;
+      const tx = queryOne<DbTransactionRow>(
+        'SELECT * FROM transactions WHERE id = ? OR fapshi_trans_id = ?',
+        req.params.id,
+        req.params.id
+      );
 
       if (!tx) {
         res.status(404).json({ error: 'Transaction not found.' });
         return;
       }
 
-      // Ensure requester owns this transaction
       const isOwner =
         tx.buyer_token === authed.buyerToken ||
-        (authed.currentUser && tx.user_id === authed.currentUser.id);
+        (authed.currentUser &&
+          (tx.user_id === authed.currentUser.id || authed.currentUser.is_admin === 1));
       if (!isOwner) {
         res.status(403).json({ error: 'Unauthorized transaction lookup.' });
         return;
       }
 
       let updated = tx;
-      if (tx.fapshi_trans_id && tx.status !== 'SUCCESSFUL' && tx.status !== 'FAILED' && tx.status !== 'EXPIRED') {
+      const wasSettled = tx.settled_to_wallet === 1;
+      if (
+        tx.fapshi_trans_id &&
+        tx.status !== 'SUCCESSFUL' &&
+        tx.status !== 'FAILED' &&
+        tx.status !== 'EXPIRED'
+      ) {
         const liveStatus = await getPaymentStatus(tx.fapshi_trans_id, 'collection');
         const resolvedStatus = (liveStatus.status || tx.status).toUpperCase();
         updated =
@@ -768,8 +897,19 @@ export function createApiApp() {
             tx.id,
             resolvedStatus,
             liveStatus.financialTransId ?? null,
-            resolvedStatus === 'FAILED' ? liveStatus.message || 'Payment declined by MoMo operator.' : null
+            resolvedStatus === 'FAILED'
+              ? liveStatus.message || 'Payment declined by MoMo operator.'
+              : null
           ) || tx;
+
+        if (
+          !wasSettled &&
+          updated.status === 'SUCCESSFUL' &&
+          updated.buyer_email &&
+          !updated.buyer_email.endsWith('@lungobay.cm')
+        ) {
+          void deliverPurchaseToEmail(updated, updated.buyer_email).catch(() => {});
+        }
       }
 
       res.json({
@@ -779,6 +919,8 @@ export function createApiApp() {
         financialTransId: updated.financial_trans_id,
         failureReason: updated.failure_reason,
         amount: updated.amount,
+        fapshiFee: updated.fapshi_fee,
+        platformFee: updated.platform_fee,
         artistShare: updated.artist_share,
         title: updated.title,
         artist: updated.artist,
@@ -814,13 +956,14 @@ export function createApiApp() {
         return;
       }
 
-      // Check collection transaction first
-      const tx = db
-        .prepare('SELECT * FROM transactions WHERE fapshi_trans_id = ? OR external_id = ?')
-        .get(fapshiTransId, externalId) as DbTransactionRow | undefined;
+      const tx = queryOne<DbTransactionRow>(
+        'SELECT * FROM transactions WHERE fapshi_trans_id = ? OR external_id = ?',
+        fapshiTransId,
+        externalId
+      );
 
       if (tx) {
-        // Defense in depth: verify directly with Fapshi API when credentials are present
+        const wasSettled = tx.settled_to_wallet === 1;
         let verifiedStatus = String(payload.status || tx.status).toUpperCase();
         let financialTransId: string | null = payload.financialTransId ?? null;
         if (tx.fapshi_trans_id) {
@@ -832,20 +975,29 @@ export function createApiApp() {
             // Fall back to authenticated webhook payload if live verify temporarily times out
           }
         }
-        settleTransactionIfPaid(
+        const settled = settleTransactionIfPaid(
           tx.id,
           verifiedStatus,
           financialTransId,
           verifiedStatus === 'FAILED' ? payload.message || 'Payment failed.' : null
         );
+        if (
+          !wasSettled &&
+          settled?.status === 'SUCCESSFUL' &&
+          settled.buyer_email &&
+          !settled.buyer_email.endsWith('@lungobay.cm')
+        ) {
+          void deliverPurchaseToEmail(settled, settled.buyer_email).catch(() => {});
+        }
         res.json({ received: true, type: 'collection', status: verifiedStatus });
         return;
       }
 
-      // Check payout transaction
-      const payout = db
-        .prepare('SELECT * FROM payouts WHERE fapshi_trans_id = ? OR external_id = ?')
-        .get(fapshiTransId, externalId) as DbPayoutRow | undefined;
+      const payout = queryOne<DbPayoutRow>(
+        'SELECT * FROM payouts WHERE fapshi_trans_id = ? OR external_id = ?',
+        fapshiTransId,
+        externalId
+      );
 
       if (payout) {
         const nextStatus = String(payload.status || payout.status).toUpperCase();
@@ -881,97 +1033,126 @@ export function createApiApp() {
   });
 
   // =========================================================
-  // 6. SERVER-VERIFIED DOWNLOADS & LICENSE CERTIFICATES
+  // 6. PERMANENT DOWNLOADS, RECEIPTS & EMAIL DELIVERY
   // =========================================================
   app.get('/api/tracks/:id/download', (req, res) => {
     const authed = asAuthed(req);
-    const trackRow = db.prepare('SELECT * FROM tracks WHERE id = ?').get(req.params.id) as
-      | DbTrackRow
-      | undefined;
+    const trackRow = queryOne<DbTrackRow>('SELECT * FROM tracks WHERE id = ?', req.params.id);
     if (!trackRow) {
       res.status(404).json({ error: 'Track not found.' });
       return;
     }
 
     const ownedIds = new Set(getOwnedTrackIds(authed.currentUser?.id ?? null, authed.buyerToken));
-    const isCreator = authed.currentUser && authed.currentUser.id === trackRow.artist_id;
-    if (!ownedIds.has(trackRow.id) && !isCreator) {
+    const isCreatorOrAdmin =
+      authed.currentUser &&
+      (authed.currentUser.id === trackRow.artist_id || authed.currentUser.is_admin === 1);
+    if (!ownedIds.has(trackRow.id) && !isCreatorOrAdmin) {
       res.status(403).json({ error: 'Purchase this track via Fapshi MoMo to unlock lossless download.' });
       return;
     }
 
-    const safeBase = `${trackRow.title}-${trackRow.artist}`
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/(^-|-$)/g, '');
-
-    if (trackRow.audio_url && trackRow.audio_url.startsWith('/uploads/audio/')) {
-      const diskPath = path.join(UPLOADS_ROOT, trackRow.audio_url.replace(/^\/uploads\//, ''));
-      if (fs.existsSync(diskPath)) {
-        const ext = path.extname(diskPath) || '.wav';
-        res.download(diskPath, `${safeBase}${ext}`);
-        return;
-      }
-    }
-
-    const wav = generateSeedTrackWavBuffer(trackRow.key_freq || 220, 5);
-    res.setHeader('Content-Type', 'audio/wav');
-    res.setHeader('Content-Disposition', `attachment; filename="${safeBase}.wav"`);
-    res.send(wav);
+    streamTrackFile(res, trackRow);
   });
 
   app.get('/api/purchases/:id/receipt', (req, res) => {
     const authed = asAuthed(req);
-    const tx = db.prepare('SELECT * FROM transactions WHERE id = ?').get(req.params.id) as
-      | DbTransactionRow
-      | undefined;
+    const tx = queryOne<DbTransactionRow>('SELECT * FROM transactions WHERE id = ?', req.params.id);
     if (!tx || tx.status !== 'SUCCESSFUL') {
       res.status(404).json({ error: 'Verified receipt not found.' });
       return;
     }
     const isOwner =
       tx.buyer_token === authed.buyerToken ||
-      (authed.currentUser && tx.user_id === authed.currentUser.id);
+      (authed.currentUser &&
+        (tx.user_id === authed.currentUser.id || authed.currentUser.is_admin === 1));
     if (!isOwner) {
       res.status(403).json({ error: 'Unauthorized receipt request.' });
       return;
     }
 
-    const receiptLines = [
-      '====================================================================',
-      '               LUNGOBAY CAMEROON — VERIFIED RECEIPT                 ',
-      '                  Powered by Fapshi MoMo Gateway                    ',
-      '====================================================================',
-      `Receipt ID:            ${tx.id}`,
-      `Order Ref:             ${tx.external_id}`,
-      `Fapshi Transaction ID: ${tx.fapshi_trans_id || 'N/A'}`,
-      `Operator Ref:          ${tx.financial_trans_id || 'Settled via Fapshi'}`,
-      `Status:                ${tx.status}`,
-      `Date Confirmed:        ${tx.confirmed_at || tx.created_at}`,
-      '--------------------------------------------------------------------',
-      `Item:                  ${tx.title}`,
-      `Creator:               ${tx.artist}`,
-      `Type:                  ${tx.item_type.toUpperCase()}${tx.license_tier ? ` (${tx.license_tier.toUpperCase()} LICENSE)` : ''}`,
-      `Amount Paid:           ${tx.amount.toLocaleString('en-US')} XAF`,
-      `Creator Direct Share:  ${tx.artist_share.toLocaleString('en-US')} XAF (90%)`,
-      `Payment Channel:       ${tx.payment_method.toUpperCase()} (${tx.buyer_phone || tx.buyer_email || 'Fapshi'})`,
-      '--------------------------------------------------------------------',
-      tx.item_type === 'beat'
-        ? `LICENSE GRANT: Grants the buyer commercial rights under the Lungobay\n"${(tx.license_tier || 'lease').toUpperCase()}" beat license tier for "${tx.title}" by ${tx.artist}.`
-        : `OWNERSHIP GRANT: Grants permanent offline lossless WAV + MP3 access\nfor "${tx.title}" by ${tx.artist}.`,
-      '====================================================================',
-    ].join('\n');
-
     res.setHeader('Content-Type', 'text/plain; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="lungobay-receipt-${tx.id}.txt"`);
-    res.send(receiptLines);
+    res.send(buildReceiptText(tx));
+  });
+
+  app.post('/api/purchases/:id/send-email', async (req, res) => {
+    const authed = asAuthed(req);
+    const tx = queryOne<DbTransactionRow>('SELECT * FROM transactions WHERE id = ?', req.params.id);
+    if (!tx || tx.status !== 'SUCCESSFUL') {
+      res.status(404).json({ error: 'Confirmed purchase not found.' });
+      return;
+    }
+
+    const isOwner =
+      tx.buyer_token === authed.buyerToken ||
+      (authed.currentUser &&
+        (tx.user_id === authed.currentUser.id || authed.currentUser.is_admin === 1));
+    if (!isOwner) {
+      res.status(403).json({ error: 'Unauthorized email delivery request.' });
+      return;
+    }
+
+    const email = String(req.body?.email || tx.buyer_email || authed.currentUser?.email || '').trim();
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      res.status(400).json({ error: 'Enter a valid email address to receive your files.' });
+      return;
+    }
+
+    const delivery = await deliverPurchaseToEmail(tx, email);
+    res.json({
+      delivery,
+      message:
+        delivery.status === 'SENT'
+          ? `Download links & license sent to ${email}.`
+          : delivery.errorMessage ||
+            `Delivery prepared for ${email}. Configure SMTP in .env for automatic inbox delivery; you can download directly right now.`,
+    });
+  });
+
+  // Signed permanent download link endpoint (clicked directly from buyer's email!)
+  app.get('/api/dl/:token', (req, res) => {
+    const verified = verifySignedDownloadToken(req.params.token);
+    if (!verified) {
+      res.status(403).send('Invalid or corrupted Lungobay download link.');
+      return;
+    }
+
+    const tx = queryOne<DbTransactionRow>(
+      "SELECT * FROM transactions WHERE id = ? AND status = 'SUCCESSFUL'",
+      verified.transactionId
+    );
+    if (!tx) {
+      res.status(404).send('Verified purchase not found for this download link.');
+      return;
+    }
+
+    if (verified.kind === 'receipt') {
+      res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="lungobay-receipt-${tx.id}.txt"`);
+      res.send(buildReceiptText(tx));
+      return;
+    }
+
+    const allowedTracks = JSON.parse(tx.track_ids) as string[];
+    if (!allowedTracks.includes(verified.trackId)) {
+      res.status(403).send('Track is not included in this purchase.');
+      return;
+    }
+
+    const trackRow = queryOne<DbTrackRow>('SELECT * FROM tracks WHERE id = ?', verified.trackId);
+    if (!trackRow) {
+      res.status(404).send('Track file not found.');
+      return;
+    }
+    streamTrackFile(res, trackRow);
   });
 
   // =========================================================
-  // 7. ARTIST & PRODUCER STUDIO (UPLOADS, PRICING, FAPSHI PAYOUTS)
+  // 7. ARTIST & PRODUCER STUDIO (MANAGEMENT, UPLOADS, FAPSHI PAYOUTS)
   // =========================================================
   app.get('/api/studio/overview', async (req, res) => {
-    const authed = req as AuthedRequest;
+    const authed = asAuthed(req);
     if (!authed.currentUser) {
       res.status(401).json({ error: 'Sign in to access Creator & Producer Studio.' });
       return;
@@ -983,7 +1164,7 @@ export function createApiApp() {
       user.id
     );
     const salesRows = queryAll<DbTransactionRow>(
-      "SELECT * FROM transactions WHERE artist_id = ? AND status = 'SUCCESSFUL' ORDER BY confirmed_at DESC LIMIT 20",
+      "SELECT * FROM transactions WHERE artist_id = ? AND status = 'SUCCESSFUL' ORDER BY COALESCE(confirmed_at, created_at) DESC LIMIT 30",
       user.id
     );
 
@@ -997,6 +1178,7 @@ export function createApiApp() {
       user: toAuthUser(user),
       payouts: payoutRows.map(mapPayoutRow),
       recentSales: salesRows.map(mapTransactionToPurchase),
+      feeConfig: getPlatformFeeConfig(),
       fapshi: {
         ...gwStatus,
         balances: {
@@ -1010,7 +1192,7 @@ export function createApiApp() {
   app.post(
     '/api/studio/tracks',
     (req, res, next) => {
-      const authed = req as AuthedRequest;
+      const authed = asAuthed(req);
       if (!authed.currentUser) {
         res.status(401).json({ error: 'Please sign in to upload songs or beats.' });
         return;
@@ -1027,7 +1209,7 @@ export function createApiApp() {
       });
     },
     (req, res) => {
-      const authed = req as AuthedRequest;
+      const authed = asAuthed(req);
       const user = authed.currentUser!;
       const files = (req.files || {}) as Record<string, Express.Multer.File[]>;
       const audioFile = files.audio?.[0];
@@ -1040,8 +1222,8 @@ export function createApiApp() {
         return;
       }
 
-      const validGenres: Genre[] = ['afropop', 'makossa', 'bikutsi', 'mbole'];
-      const genre: Genre = validGenres.includes(req.body.genre) ? req.body.genre : 'makossa';
+      const validGenres: Genre[] = ['afropop', 'makossa', 'bikutsi', 'mbole', 'hiphop'];
+      const genre: Genre = validGenres.includes(req.body.genre) ? req.body.genre : 'afropop';
       const city = String(req.body.city || user.city || 'Douala').trim();
       const rawDuration = String(req.body.duration || '03:24').trim();
       const duration = /^\d{2}:\d{2}$/.test(rawDuration) ? rawDuration : '03:24';
@@ -1066,15 +1248,16 @@ export function createApiApp() {
         });
       }
 
-      const bpmRaw = parseInt(String(req.body.bpm || '116'), 10);
-      const bpm = Number.isFinite(bpmRaw) ? Math.min(180, Math.max(70, bpmRaw)) : 116;
+      const bpmRaw = parseInt(String(req.body.bpm || '112'), 10);
+      const bpm = Number.isFinite(bpmRaw) ? Math.min(180, Math.max(70, bpmRaw)) : 112;
       const musicalKey = kind === 'beat' ? String(req.body.musicalKey || 'A Minor').trim() : null;
 
       const genreLabelMap: Record<Genre, string> = {
         makossa: kind === 'beat' ? 'Makossa Instrumental' : 'Makossa',
-        afropop: kind === 'beat' ? 'Afropop Instrumental' : 'Afropop',
+        afropop: kind === 'beat' ? 'Afrobeats Instrumental' : 'Afropop',
         bikutsi: kind === 'beat' ? 'Bikutsi Instrumental' : 'Bikutsi',
         mbole: kind === 'beat' ? 'Mbole Instrumental' : 'Mbole',
+        hiphop: kind === 'beat' ? 'Hip-Hop / Rap Beat' : 'Hip-Hop / Rap',
       };
 
       const id = `trk_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
@@ -1085,7 +1268,6 @@ export function createApiApp() {
           ? '/src/assets/images/cover_yaounde_nights_1797962676729.jpg'
           : '/src/assets/images/cover_wouri_echoes_1797962676473.jpg';
 
-      // Promote listener to creator automatically on first upload
       if (user.role === 'listener') {
         db.prepare("UPDATE users SET role = 'artist_producer' WHERE id = ?").run(user.id);
       }
@@ -1129,54 +1311,101 @@ export function createApiApp() {
       res.status(401).json({ error: 'Please sign in first.' });
       return;
     }
-    const track = db.prepare('SELECT * FROM tracks WHERE id = ?').get(req.params.id) as
-      | DbTrackRow
-      | undefined;
+    const track = queryOne<DbTrackRow>('SELECT * FROM tracks WHERE id = ?', req.params.id);
     if (!track) {
       res.status(404).json({ error: 'Track not found.' });
       return;
     }
-    if (track.artist_id !== authed.currentUser.id) {
+    if (track.artist_id !== authed.currentUser.id && authed.currentUser.is_admin !== 1) {
       res.status(403).json({ error: 'You can only update your own releases.' });
       return;
     }
 
-    const price = parseInt(String(req.body?.price || ''), 10);
-    if (!Number.isFinite(price) || price < 100) {
+    const body = req.body || {};
+    const nextTitle =
+      typeof body.title === 'string' && body.title.trim().length >= 2
+        ? body.title.trim()
+        : track.title;
+    const validGenres: Genre[] = ['afropop', 'makossa', 'bikutsi', 'mbole', 'hiphop'];
+    const nextGenre: Genre = validGenres.includes(body.genre) ? body.genre : (track.genre as Genre);
+    const nextCity =
+      typeof body.city === 'string' && body.city.trim() ? body.city.trim() : track.city;
+    const nextPrice =
+      body.price !== undefined ? parseInt(String(body.price), 10) : track.price;
+
+    if (!Number.isFinite(nextPrice) || nextPrice < 100) {
       res.status(400).json({ error: 'Minimum price is 100 XAF.' });
       return;
     }
 
     let nextBeatPrices = track.beat_prices;
-    if (track.beat_prices) {
-      const parsed = JSON.parse(track.beat_prices) as { lease: number; stems: number; exclusive: number };
-      parsed.lease = price;
-      nextBeatPrices = JSON.stringify(parsed);
+    if (track.kind === 'beat') {
+      const existing = track.beat_prices
+        ? (JSON.parse(track.beat_prices) as { lease: number; stems: number; exclusive: number })
+        : { lease: track.price, stems: track.price * 2, exclusive: track.price * 6 };
+      const lease = nextPrice;
+      const stems =
+        body.stemsPrice !== undefined && Number.isFinite(Number(body.stemsPrice))
+          ? Math.max(lease, Math.round(Number(body.stemsPrice)))
+          : existing.stems;
+      const exclusive =
+        body.exclusivePrice !== undefined && Number.isFinite(Number(body.exclusivePrice))
+          ? Math.max(stems, Math.round(Number(body.exclusivePrice)))
+          : existing.exclusive;
+      nextBeatPrices = JSON.stringify({ lease, stems, exclusive });
     }
 
-    db.prepare('UPDATE tracks SET price = ?, beat_prices = ? WHERE id = ?').run(
-      price,
-      nextBeatPrices,
-      track.id
-    );
+    db.prepare(`
+      UPDATE tracks
+      SET title = ?, genre = ?, city = ?, price = ?, beat_prices = ?
+      WHERE id = ?
+    `).run(nextTitle, nextGenre, nextCity, nextPrice, nextBeatPrices, track.id);
+
     const updated = queryOne<DbTrackRow>('SELECT * FROM tracks WHERE id = ?', track.id)!;
     res.json({ track: mapTrackRow(updated) });
   });
 
+  app.delete('/api/studio/tracks/:id', (req, res) => {
+    const authed = asAuthed(req);
+    if (!authed.currentUser) {
+      res.status(401).json({ error: 'Please sign in first.' });
+      return;
+    }
+    const track = queryOne<DbTrackRow>('SELECT * FROM tracks WHERE id = ?', req.params.id);
+    if (!track) {
+      res.status(404).json({ error: 'Track not found.' });
+      return;
+    }
+    if (track.artist_id !== authed.currentUser.id && authed.currentUser.is_admin !== 1) {
+      res.status(403).json({ error: 'You can only delete your own releases.' });
+      return;
+    }
+    db.prepare('DELETE FROM tracks WHERE id = ?').run(track.id);
+    db.prepare(
+      'UPDATE users SET releases_count = MAX(0, releases_count - 1) WHERE id = ?'
+    ).run(track.artist_id);
+    res.json({ ok: true, deletedId: track.id });
+  });
+
+  // Real Fapshi Artist Payout with Fapshi + MTN/Orange MoMo Fee Deduction
   app.post('/api/studio/payouts', async (req, res) => {
-    const authed = req as AuthedRequest;
+    const authed = asAuthed(req);
     if (!authed.currentUser) {
       res.status(401).json({ error: 'Please sign in to withdraw earnings.' });
       return;
     }
 
+    const feeCfg = getPlatformFeeConfig();
     const amount = parseInt(String(req.body?.amount || '0'), 10);
     const rawPhone = String(req.body?.phone || authed.currentUser.momo_phone || '').trim();
     const rawNetwork = req.body?.network;
 
-    if (!Number.isInteger(amount) || amount < 100 || amount > 500_000) {
+    const minAllowed = Math.max(100, feeCfg.minPayoutXaf);
+    const maxAllowed = Math.min(500_000, feeCfg.maxPayoutXaf);
+
+    if (!Number.isInteger(amount) || amount < minAllowed || amount > maxAllowed) {
       res.status(400).json({
-        error: 'Fapshi MoMo payout must be between 100 XAF and 500,000 XAF per transaction.',
+        error: `MoMo withdrawal must be between ${minAllowed.toLocaleString('en-US')} XAF and ${maxAllowed.toLocaleString('en-US')} XAF.`,
       });
       return;
     }
@@ -1190,12 +1419,23 @@ export function createApiApp() {
     }
 
     const network: MoMoNetwork =
-      rawNetwork === 'orange' || rawNetwork === 'mtn' ? rawNetwork : detectNetworkFromPhone(localPhone);
+      rawNetwork === 'orange' || rawNetwork === 'mtn'
+        ? rawNetwork
+        : detectNetworkFromPhone(localPhone);
+
+    const breakdown = calculateWithdrawalBreakdown(amount, network, feeCfg);
+    if (breakdown.netPayoutAmount < 100) {
+      res.status(400).json({
+        error: 'Net payout after Fapshi & MoMo fees must be at least 100 XAF.',
+      });
+      return;
+    }
+
     const payoutId = `pay_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
     const externalId = `lb_pay_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
     const maskedNumber = maskCameroonPhone(localPhone);
 
-    // Atomically verify & deduct wallet balance BEFORE calling Fapshi /payout (prevents race/double-payout)
+    // Atomically reserve requested gross withdrawal amount from creator wallet
     db.exec('BEGIN IMMEDIATE');
     let currentUserRow: DbUserRow;
     try {
@@ -1216,8 +1456,9 @@ export function createApiApp() {
 
       db.prepare(`
         INSERT INTO payouts (
-          id, external_id, artist_id, network, phone, masked_number, amount, status, message
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'PROCESSING', ?)
+          id, external_id, artist_id, network, phone, masked_number,
+          amount, fapshi_fee, momo_fee, platform_fee, net_amount, status, message
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PROCESSING', ?)
       `).run(
         payoutId,
         externalId,
@@ -1225,8 +1466,12 @@ export function createApiApp() {
         network,
         localPhone,
         maskedNumber,
-        amount,
-        `Lungobay creator payout to ${currentUserRow.name}`
+        breakdown.requestedAmount,
+        breakdown.fapshiPayoutFee,
+        breakdown.momoOperatorFee,
+        breakdown.platformWithdrawalFee,
+        breakdown.netPayoutAmount,
+        `Lungobay payout to ${currentUserRow.name} (Net ${breakdown.netPayoutAmount} XAF after fees)`
       );
       db.exec('COMMIT');
     } catch (err) {
@@ -1235,17 +1480,17 @@ export function createApiApp() {
       return;
     }
 
-    // Now invoke real Fapshi POST /payout
     try {
+      // Disburse the exact net amount after Fapshi & MoMo fees
       const fapshiRes = await sendPayout({
-        amount,
+        amount: breakdown.netPayoutAmount,
         phone: localPhone,
         network,
         name: currentUserRow.name,
         email: currentUserRow.email,
         userId: currentUserRow.id,
         externalId,
-        message: `Lungobay artist royalty payout (${maskedNumber})`,
+        message: `Lungobay royalty payout (${maskedNumber})`,
       });
 
       const resolvedStatus =
@@ -1266,11 +1511,11 @@ export function createApiApp() {
 
       res.status(201).json({
         payout: mapPayoutRow(updatedPayout),
+        breakdown,
         walletBalance: updatedUser.wallet_balance,
-        message: fapshiRes.message || 'Payout disbursed via Fapshi MoMo.',
+        message: fapshiRes.message || 'Net payout disbursed via Fapshi MoMo.',
       });
     } catch (err) {
-      // Refund wallet balance on any Fapshi failure!
       const reason = err instanceof Error ? err.message : 'Fapshi payout error.';
       db.exec('BEGIN IMMEDIATE');
       try {
@@ -1295,15 +1540,193 @@ export function createApiApp() {
     }
   });
 
+  // =========================================================
+  // 8. ADMIN CONTROL PANEL APIs
+  // =========================================================
+  app.get('/api/admin/overview', requireAdmin, async (_req, res) => {
+    const users = queryAll<DbUserRow>('SELECT * FROM users ORDER BY created_at DESC');
+    const tracks = queryAll<DbTrackRow>('SELECT * FROM tracks ORDER BY created_at DESC, streams DESC');
+    const transactions = queryAll<DbTransactionRow>(
+      'SELECT * FROM transactions ORDER BY created_at DESC LIMIT 100'
+    );
+    const payouts = queryAll<DbPayoutRow>(
+      `SELECT p.*, u.name as artist_name
+       FROM payouts p
+       LEFT JOIN users u ON u.id = p.artist_id
+       ORDER BY p.created_at DESC LIMIT 100`
+    );
+    const emailDeliveries = queryAll<DbEmailDeliveryRow>(
+      'SELECT * FROM email_deliveries ORDER BY created_at DESC LIMIT 50'
+    );
+
+    const txTotals = queryOne<{
+      gross_volume: number | null;
+      fapshi_collection_fees: number | null;
+      platform_sales_profit: number | null;
+      creator_net_earned: number | null;
+      successful_count: number | null;
+      beat_sales_profit: number | null;
+      song_sales_profit: number | null;
+    }>(`
+      SELECT
+        SUM(amount) as gross_volume,
+        SUM(fapshi_fee) as fapshi_collection_fees,
+        SUM(platform_fee) as platform_sales_profit,
+        SUM(artist_share) as creator_net_earned,
+        COUNT(*) as successful_count,
+        SUM(CASE WHEN item_type = 'beat' THEN platform_fee ELSE 0 END) as beat_sales_profit,
+        SUM(CASE WHEN item_type != 'beat' THEN platform_fee ELSE 0 END) as song_sales_profit
+      FROM transactions
+      WHERE status = 'SUCCESSFUL'
+    `);
+
+    const payoutTotals = queryOne<{
+      gross_withdrawn: number | null;
+      net_disbursed: number | null;
+      fapshi_payout_fees: number | null;
+      momo_operator_fees: number | null;
+      platform_payout_profit: number | null;
+    }>(`
+      SELECT
+        SUM(amount) as gross_withdrawn,
+        SUM(net_amount) as net_disbursed,
+        SUM(fapshi_fee) as fapshi_payout_fees,
+        SUM(momo_fee) as momo_operator_fees,
+        SUM(platform_fee) as platform_payout_profit
+      FROM payouts
+      WHERE status = 'SUCCESSFUL'
+    `);
+
+    const pendingWallets = queryOne<{ total_wallets: number | null }>(
+      'SELECT SUM(wallet_balance) as total_wallets FROM users'
+    );
+
+    const gwStatus = getPublicGatewayStatus();
+    const [colBal, payBal] = await Promise.all([
+      gwStatus.collectionConfigured ? getServiceBalance('collection') : Promise.resolve(null),
+      gwStatus.payoutConfigured ? getServiceBalance('payout') : Promise.resolve(null),
+    ]);
+
+    const platformSalesProfit = txTotals?.platform_sales_profit || 0;
+    const platformPayoutProfit = payoutTotals?.platform_payout_profit || 0;
+
+    res.json({
+      stats: {
+        grossVolumeXaf: txTotals?.gross_volume || 0,
+        successfulSalesCount: txTotals?.successful_count || 0,
+        platformTotalProfitXaf: platformSalesProfit + platformPayoutProfit,
+        beatSalesProfitXaf: txTotals?.beat_sales_profit || 0,
+        songSalesProfitXaf: txTotals?.song_sales_profit || 0,
+        platformPayoutProfitXaf: platformPayoutProfit,
+        fapshiTotalFeesXaf:
+          (txTotals?.fapshi_collection_fees || 0) + (payoutTotals?.fapshi_payout_fees || 0),
+        momoWithdrawalFeesXaf: payoutTotals?.momo_operator_fees || 0,
+        creatorNetEarnedXaf: txTotals?.creator_net_earned || 0,
+        totalDisbursedNetXaf: payoutTotals?.net_disbursed || 0,
+        pendingCreatorWalletsXaf: pendingWallets?.total_wallets || 0,
+        totalUsers: users.length,
+        totalTracks: tracks.length,
+      },
+      feeConfig: getPlatformFeeConfig(),
+      fapshi: {
+        ...gwStatus,
+        balances: {
+          collection: typeof colBal?.balance === 'number' ? colBal.balance : null,
+          payout: typeof payBal?.balance === 'number' ? payBal.balance : null,
+        },
+      },
+      users: users.map(toAuthUser),
+      tracks: tracks.map(mapTrackRow),
+      transactions: transactions.map(mapTransactionToPurchase),
+      payouts: payouts.map(mapPayoutRow),
+      emailDeliveries: emailDeliveries.map(mapEmailDeliveryRow),
+    });
+  });
+
+  app.patch('/api/admin/settings/fees', requireAdmin, (req, res) => {
+    const updated = updatePlatformFeeConfig(req.body || {});
+    res.json({ feeConfig: updated });
+  });
+
+  app.patch('/api/admin/users/:id', requireAdmin, (req, res) => {
+    const user = queryOne<DbUserRow>('SELECT * FROM users WHERE id = ?', req.params.id);
+    if (!user) {
+      res.status(404).json({ error: 'User not found.' });
+      return;
+    }
+
+    const body = req.body || {};
+    const validRoles = ['listener', 'artist', 'producer', 'artist_producer'];
+    const nextRole = validRoles.includes(body.role) ? body.role : user.role;
+    const nextVerified =
+      typeof body.verifiedMoMo === 'boolean' ? (body.verifiedMoMo ? 1 : 0) : user.verified_momo;
+    const nextAdmin =
+      typeof body.isAdmin === 'boolean' ? (body.isAdmin ? 1 : 0) : user.is_admin;
+    const nextWallet =
+      typeof body.walletBalance === 'number' && Number.isFinite(body.walletBalance)
+        ? Math.max(0, Math.round(body.walletBalance))
+        : user.wallet_balance;
+
+    db.prepare(`
+      UPDATE users
+      SET role = ?, verified_momo = ?, is_admin = ?, wallet_balance = ?
+      WHERE id = ?
+    `).run(nextRole, nextVerified, nextAdmin, nextWallet, user.id);
+
+    const updated = queryOne<DbUserRow>('SELECT * FROM users WHERE id = ?', user.id)!;
+    res.json({ user: toAuthUser(updated) });
+  });
+
+  app.patch('/api/admin/tracks/:id', requireAdmin, (req, res) => {
+    const track = queryOne<DbTrackRow>('SELECT * FROM tracks WHERE id = ?', req.params.id);
+    if (!track) {
+      res.status(404).json({ error: 'Track not found.' });
+      return;
+    }
+
+    const body = req.body || {};
+    const nextFeatured =
+      typeof body.featuredInFresh === 'boolean'
+        ? body.featuredInFresh
+          ? 1
+          : 0
+        : track.featured_in_fresh;
+    const nextPrice =
+      body.price !== undefined && Number.isFinite(Number(body.price))
+        ? Math.max(100, Math.round(Number(body.price)))
+        : track.price;
+    const nextTitle =
+      typeof body.title === 'string' && body.title.trim().length >= 2
+        ? body.title.trim()
+        : track.title;
+
+    db.prepare('UPDATE tracks SET featured_in_fresh = ?, price = ?, title = ? WHERE id = ?').run(
+      nextFeatured,
+      nextPrice,
+      nextTitle,
+      track.id
+    );
+
+    const updated = queryOne<DbTrackRow>('SELECT * FROM tracks WHERE id = ?', track.id)!;
+    res.json({ track: mapTrackRow(updated) });
+  });
+
+  app.delete('/api/admin/tracks/:id', requireAdmin, (req, res) => {
+    const track = queryOne<DbTrackRow>('SELECT * FROM tracks WHERE id = ?', req.params.id);
+    if (!track) {
+      res.status(404).json({ error: 'Track not found.' });
+      return;
+    }
+    db.prepare('DELETE FROM tracks WHERE id = ?').run(track.id);
+    res.json({ ok: true, deletedId: track.id });
+  });
+
   return app;
 }
 
 export async function createApp() {
   const app = createApiApp();
 
-  // =========================================================
-  // 8. FRONTEND SERVING (VITE MIDDLEWARE IN DEV / DIST IN PROD)
-  // =========================================================
   if (process.env.NODE_ENV === 'production') {
     const distDir = path.resolve(process.cwd(), 'dist');
     app.use(express.static(distDir));
@@ -1343,6 +1766,9 @@ if (isDirectRun) {
         );
         console.log(
           `  Payouts API:     ${gw.payoutConfigured ? 'CONFIGURED' : 'NOT CONFIGURED (set FAPSHI_PAYOUT_APIUSER/APIKEY)'}`
+        );
+        console.log(
+          `  SMTP Email:      ${gw.smtpConfigured ? 'CONFIGURED' : 'NOT CONFIGURED (set SMTP_HOST/USER/PASS for live email delivery)'}`
         );
         console.log(`  Webhook URL:     ${gw.webhookUrl}\n`);
       });

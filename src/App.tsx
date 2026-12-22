@@ -15,6 +15,7 @@ import {
   Radio,
   Download,
   Smartphone,
+  Shield,
 } from 'lucide-react';
 import {
   AppView,
@@ -24,6 +25,7 @@ import {
   FapshiGatewayStatus,
   Genre,
   PayoutRecord,
+  PlatformFeeConfig,
   PurchaseRecord,
   ReleaseEP,
   StudioTab,
@@ -47,6 +49,7 @@ import { ArtistStudioView } from './components/ArtistStudioView';
 import { ArtistsView, ChartsView, LibraryView } from './components/SecondaryViews';
 import { AuthModal } from './components/AuthModal';
 import { InstallAppModal } from './components/InstallAppModal';
+import { AdminPanelView } from './components/AdminPanelView';
 import { usePwaInstall } from './hooks/usePwaInstall';
 import { LanguageToggle, useI18n } from './i18n';
 import { api } from './api/client';
@@ -57,7 +60,14 @@ export default function App() {
   const [view, setView] = useState<AppView>(() => {
     if (typeof window === 'undefined') return 'discover';
     const v = new URLSearchParams(window.location.search).get('view');
-    if (v === 'beats' || v === 'charts' || v === 'library' || v === 'artists' || v === 'studio') {
+    if (
+      v === 'beats' ||
+      v === 'charts' ||
+      v === 'library' ||
+      v === 'artists' ||
+      v === 'studio' ||
+      v === 'admin'
+    ) {
       return v;
     }
     return 'discover';
@@ -74,6 +84,7 @@ export default function App() {
   const [purchasedList, setPurchasedList] = useState<string[]>([]);
   const [purchases, setPurchases] = useState<PurchaseRecord[]>([]);
   const [payouts, setPayouts] = useState<PayoutRecord[]>([]);
+  const [feeConfig, setFeeConfig] = useState<PlatformFeeConfig | null>(null);
   const [fapshiStatus, setFapshiStatus] = useState<FapshiGatewayStatus | null>(null);
 
   // Discovery controls
@@ -131,6 +142,7 @@ export default function App() {
       setPurchasedList(data.purchasedTrackIds);
       setPurchases(data.purchases);
       setPayouts(data.payouts);
+      setFeeConfig(data.feeConfig);
       setFapshiStatus(data.fapshi);
     } catch {
       // Keep fallback UI visible if backend temporarily restarts
@@ -302,6 +314,7 @@ export default function App() {
       const overview = await api.getStudioOverview();
       setUser(overview.user);
       setPayouts(overview.payouts);
+      setFeeConfig(overview.feeConfig);
       setFapshiStatus(overview.fapshi);
     } catch {
       // ignore if unauthenticated
@@ -343,6 +356,7 @@ export default function App() {
         tracks={tracks}
         user={user}
         fapshiStatus={fapshiStatus}
+        feeConfig={feeConfig}
         initialOption={checkoutOption}
         currentTrackId={currentTrackId}
         isPlaying={isPlaying}
@@ -354,6 +368,28 @@ export default function App() {
     );
   }
 
+  if (view === 'admin') {
+    return (
+      <>
+        <AdminPanelView
+          user={user}
+          onOpenAuth={() => setAuthModalOpen(true)}
+          onLogout={() => void handleLogout()}
+          onBackToDiscover={() => navigate('discover')}
+          onPlatformMutated={refreshBootstrap}
+        />
+        <AuthModal
+          open={authModalOpen}
+          onClose={() => setAuthModalOpen(false)}
+          onAuthenticated={(u) => {
+            setUser(u);
+            void refreshBootstrap();
+          }}
+        />
+      </>
+    );
+  }
+
   if (view === 'studio') {
     return (
       <>
@@ -362,6 +398,7 @@ export default function App() {
           tracks={tracks}
           payouts={payouts}
           fapshiStatus={fapshiStatus}
+          feeConfig={feeConfig}
           currentTrackId={currentTrackId}
           isPlaying={isPlaying}
           initialTab={studioInitialTab}
@@ -373,6 +410,9 @@ export default function App() {
           onTrackUploaded={(newTrack) => setTracks((prev) => [newTrack, ...prev])}
           onTrackPriceUpdated={(updated) =>
             setTracks((prev) => prev.map((tr) => (tr.id === updated.id ? updated : tr)))
+          }
+          onTrackDeleted={(deletedId) =>
+            setTracks((prev) => prev.filter((tr) => tr.id !== deletedId))
           }
           onPayoutCompleted={(payout, nextBalance) => {
             setPayouts((prev) => [payout, ...prev]);
@@ -536,6 +576,19 @@ export default function App() {
           </div>
           <p className="font-title text-title-md text-white">{t('studioCardTitle')}</p>
           <p className="font-body text-body-md text-studio-muted">{t('studioCardDesc')}</p>
+        </button>
+
+        {/* Admin Control Panel Switch */}
+        <button
+          type="button"
+          onClick={() => navigate('admin')}
+          className="w-full rounded-md bg-studio-elevated border border-studio-border px-3.5 py-2 flex items-center justify-between gap-2 font-label text-label-sm text-studio-muted hover:text-white hover:border-studio-red transition-colors"
+        >
+          <span className="inline-flex items-center gap-2">
+            <Shield className="w-4 h-4 text-studio-red" />
+            <span>{lang === 'fr' ? 'Panneau Admin' : 'Admin Control Panel'}</span>
+          </span>
+          <ArrowRight className="w-3.5 h-3.5" />
         </button>
       </div>
     </div>
@@ -728,12 +781,14 @@ export default function App() {
         track={buyModalTrack}
         user={user}
         fapshiStatus={fapshiStatus}
+        feeConfig={feeConfig}
         onClose={() => setBuyModalTrack(null)}
         onPurchaseSettled={handlePurchaseSettled}
         onOpenFullCheckout={(track) => {
           setCheckoutOption(track.epId ? 'ep' : 'single');
           navigate('checkout');
         }}
+        onGoToLibrary={() => navigate('library')}
       />
 
       {/* Auth Modal */}

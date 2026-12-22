@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import type { MoMoNetwork } from '../src/types';
+import { isSmtpConfigured } from './mailer';
 
 export type FapshiEnvironment = 'sandbox' | 'live';
 
@@ -346,6 +347,7 @@ export function getPublicGatewayStatus() {
     collectionConfigured: Boolean(cfg.collectionApiUser && cfg.collectionApiKey),
     payoutConfigured: Boolean(cfg.payoutApiUser && cfg.payoutApiKey),
     webhookSecretConfigured: Boolean(cfg.webhookSecret),
+    smtpConfigured: isSmtpConfigured(),
     collectionApiUserMasked: maskId(cfg.collectionApiUser),
     payoutApiUserMasked: maskId(cfg.payoutApiUser),
     webhookUrl: `${cfg.appUrl}/api/webhooks/fapshi`,

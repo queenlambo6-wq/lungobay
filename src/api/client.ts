@@ -3,13 +3,16 @@ import type {
   AuthUser,
   BeatLicenseTier,
   CatalogItemKind,
+  EmailDeliveryRecord,
   FapshiGatewayStatus,
   Genre,
   MoMoNetwork,
   PayoutRecord,
+  PlatformFeeConfig,
   PurchaseRecord,
   ReleaseEP,
   Track,
+  WithdrawalFeeBreakdown,
 } from '../types';
 
 export class ApiError extends Error {
@@ -66,6 +69,7 @@ export interface BootstrapPayload {
   purchasedTrackIds: string[];
   purchases: PurchaseRecord[];
   payouts: PayoutRecord[];
+  feeConfig: PlatformFeeConfig;
   fapshi: FapshiGatewayStatus;
 }
 
@@ -75,6 +79,8 @@ export interface DirectPayResult {
   fapshiTransId: string;
   status: string;
   amount: number;
+  fapshiFee: number;
+  platformFee: number;
   artistShare: number;
   phone: string;
   network: MoMoNetwork;
@@ -89,6 +95,8 @@ export interface HostedPayResult {
   checkoutUrl: string;
   status: string;
   amount: number;
+  fapshiFee: number;
+  platformFee: number;
   artistShare: number;
 }
 
@@ -99,6 +107,8 @@ export interface PaymentStatusResult {
   financialTransId: string | null;
   failureReason: string | null;
   amount: number;
+  fapshiFee: number;
+  platformFee: number;
   artistShare: number;
   title: string;
   artist: string;
@@ -110,7 +120,33 @@ export interface StudioOverviewPayload {
   user: AuthUser;
   payouts: PayoutRecord[];
   recentSales: PurchaseRecord[];
+  feeConfig: PlatformFeeConfig;
   fapshi: FapshiGatewayStatus;
+}
+
+export interface AdminOverviewPayload {
+  stats: {
+    grossVolumeXaf: number;
+    successfulSalesCount: number;
+    platformTotalProfitXaf: number;
+    beatSalesProfitXaf: number;
+    songSalesProfitXaf: number;
+    platformPayoutProfitXaf: number;
+    fapshiTotalFeesXaf: number;
+    momoWithdrawalFeesXaf: number;
+    creatorNetEarnedXaf: number;
+    totalDisbursedNetXaf: number;
+    pendingCreatorWalletsXaf: number;
+    totalUsers: number;
+    totalTracks: number;
+  };
+  feeConfig: PlatformFeeConfig;
+  fapshi: FapshiGatewayStatus;
+  users: AuthUser[];
+  tracks: Track[];
+  transactions: PurchaseRecord[];
+  payouts: PayoutRecord[];
+  emailDeliveries: EmailDeliveryRecord[];
 }
 
 export const api = {
@@ -154,6 +190,7 @@ export const api = {
     name?: string;
     city?: string;
     bio?: string;
+    genreLabel?: string;
     momoPhone?: string;
     momoNetwork?: MoMoNetwork;
     role?: AuthUser['role'];
@@ -191,6 +228,16 @@ export const api = {
 
   getPaymentStatus: (transactionId: string) =>
     apiRequest<PaymentStatusResult>(`/api/payments/${encodeURIComponent(transactionId)}/status`),
+
+  // Email delivery of purchased tracks / beats
+  sendPurchaseEmail: (purchaseId: string, email: string) =>
+    apiRequest<{ delivery: EmailDeliveryRecord; message: string }>(
+      `/api/purchases/${encodeURIComponent(purchaseId)}/send-email`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ email }),
+      }
+    ),
 
   // Studio & Fapshi Payouts
   getStudioOverview: () => apiRequest<StudioOverviewPayload>('/api/studio/overview'),
@@ -230,18 +277,74 @@ export const api = {
     });
   },
 
-  updateTrackPrice: (trackId: string, price: number) =>
+  updateTrack: (
+    trackId: string,
+    payload: {
+      title?: string;
+      genre?: Genre;
+      city?: string;
+      price?: number;
+      stemsPrice?: number;
+      exclusivePrice?: number;
+    }
+  ) =>
     apiRequest<{ track: Track }>(`/api/studio/tracks/${encodeURIComponent(trackId)}`, {
       method: 'PATCH',
-      body: JSON.stringify({ price }),
+      body: JSON.stringify(payload),
     }),
 
+  deleteTrack: (trackId: string) =>
+    apiRequest<{ ok: boolean; deletedId: string }>(
+      `/api/studio/tracks/${encodeURIComponent(trackId)}`,
+      { method: 'DELETE' }
+    ),
+
   requestPayout: (payload: { amount: number; network: MoMoNetwork; phone: string }) =>
-    apiRequest<{ payout: PayoutRecord; walletBalance: number; message: string }>(
-      '/api/studio/payouts',
-      {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      }
+    apiRequest<{
+      payout: PayoutRecord;
+      breakdown: WithdrawalFeeBreakdown;
+      walletBalance: number;
+      message: string;
+    }>('/api/studio/payouts', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  // Admin Control Panel
+  getAdminOverview: () => apiRequest<AdminOverviewPayload>('/api/admin/overview'),
+
+  updateAdminFees: (patch: Partial<PlatformFeeConfig>) =>
+    apiRequest<{ feeConfig: PlatformFeeConfig }>('/api/admin/settings/fees', {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+
+  updateAdminUser: (
+    userId: string,
+    patch: {
+      role?: AuthUser['role'];
+      verifiedMoMo?: boolean;
+      isAdmin?: boolean;
+      walletBalance?: number;
+    }
+  ) =>
+    apiRequest<{ user: AuthUser }>(`/api/admin/users/${encodeURIComponent(userId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+
+  updateAdminTrack: (
+    trackId: string,
+    patch: { featuredInFresh?: boolean; price?: number; title?: string }
+  ) =>
+    apiRequest<{ track: Track }>(`/api/admin/tracks/${encodeURIComponent(trackId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+
+  deleteAdminTrack: (trackId: string) =>
+    apiRequest<{ ok: boolean; deletedId: string }>(
+      `/api/admin/tracks/${encodeURIComponent(trackId)}`,
+      { method: 'DELETE' }
     ),
 };
