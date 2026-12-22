@@ -21,6 +21,8 @@ import type {
   EmailDeliveryRecord,
   Genre,
   MoMoNetwork,
+  OwnershipProofType,
+  OwnershipStatus,
   PaymentMethod,
   PayoutRecord,
   PlatformFeeConfig,
@@ -264,6 +266,15 @@ export function initDatabase(): void {
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
+    CREATE TABLE IF NOT EXISTS user_likes (
+      id TEXT PRIMARY KEY,
+      user_id TEXT,
+      buyer_token TEXT NOT NULL,
+      track_id TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(buyer_token, track_id)
+    );
+
     CREATE INDEX IF NOT EXISTS idx_tracks_artist ON tracks(artist_id);
     CREATE INDEX IF NOT EXISTS idx_transactions_fapshi ON transactions(fapshi_trans_id);
     CREATE INDEX IF NOT EXISTS idx_transactions_buyer ON transactions(buyer_token);
@@ -273,9 +284,10 @@ export function initDatabase(): void {
     CREATE INDEX IF NOT EXISTS idx_payouts_artist ON payouts(artist_id);
     CREATE INDEX IF NOT EXISTS idx_email_deliveries_tx ON email_deliveries(transaction_id);
     CREATE INDEX IF NOT EXISTS idx_media_blobs_kind ON media_blobs(kind);
+    CREATE INDEX IF NOT EXISTS idx_user_likes_buyer ON user_likes(buyer_token);
   `);
 
-  // Safe migrations for existing databases created prior to fee/admin/media upgrades
+  // Safe migrations for existing databases
   ensureColumn('users', 'is_admin', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('users', 'account_tier', "TEXT NOT NULL DEFAULT 'free'");
   ensureColumn('users', 'tier_expires_at', 'TEXT');
@@ -286,6 +298,15 @@ export function initDatabase(): void {
   ensureColumn('payouts', 'net_amount', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('tracks', 'audio_blob_id', 'TEXT');
   ensureColumn('tracks', 'cover_blob_id', 'TEXT');
+  ensureColumn('tracks', 'ownership_status', "TEXT NOT NULL DEFAULT 'verified'");
+  ensureColumn('tracks', 'isrc_code', 'TEXT');
+  ensureColumn('tracks', 'rights_holder_name', 'TEXT');
+  ensureColumn('tracks', 'proof_type', 'TEXT');
+  ensureColumn('tracks', 'proof_blob_id', 'TEXT');
+  ensureColumn('tracks', 'proof_document_url', 'TEXT');
+  ensureColumn('tracks', 'audio_sha256', 'TEXT');
+  ensureColumn('tracks', 'verified_at', 'TEXT');
+  ensureColumn('tracks', 'rejection_reason', 'TEXT');
 
   // Backfill net_amount on legacy seeded payouts
   db.exec(`
@@ -383,9 +404,9 @@ function seedInitialData(): void {
   // Seed showcase account tiers on seeded artists (only if still default 'free')
   db.exec(`
     UPDATE users SET account_tier = 'gold'
-    WHERE id IN ('locko', 'kezzy-west', 'manu-dibango', 'admin') AND account_tier = 'free';
+    WHERE id IN ('locko', 'kezzy-west', 'manu-dibango', 'mr-leo', 'daphne', 'jovi', 'admin') AND account_tier = 'free';
     UPDATE users SET account_tier = 'featured'
-    WHERE id IN ('chaze-black-hero', 'charlotte-dipanda', 'salatiel') AND account_tier = 'free';
+    WHERE id IN ('chaze-black-hero', 'charlotte-dipanda', 'salatiel', 'tenor', 'magasco', 'rinyu', 'cysoul', 'krys-m') AND account_tier = 'free';
   `);
 
   // 4. Featured EP
@@ -416,8 +437,9 @@ function seedInitialData(): void {
       id, kind, title, artist, artist_id, city, genre, genre_label, album,
       year, itunes_query, cover, cover_accent, audio_url, duration, duration_sec,
       price, beat_prices, musical_key, streams, buys, earnings, ep_id,
-      track_number, featured_in_fresh, bpm, key_freq, mood
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      track_number, featured_in_fresh, bpm, key_freq, mood,
+      ownership_status, isrc_code, rights_holder_name, proof_type, verified_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
   `);
 
   for (const tr of INITIAL_TRACKS) {
@@ -449,7 +471,11 @@ function seedInitialData(): void {
       tr.featuredInFresh ? 1 : 0,
       tr.bpm,
       tr.keyFreq,
-      tr.mood
+      tr.mood,
+      tr.ownershipStatus || 'verified',
+      tr.isrcCode ?? `CM-LB1-26-${tr.id.slice(0, 6).toUpperCase()}`,
+      tr.rightsHolderName ?? tr.artist,
+      tr.proofType ?? 'sonacam_cert'
     );
   }
 
@@ -625,6 +651,15 @@ export interface DbTrackRow {
   bpm: number;
   key_freq: number;
   mood: string;
+  ownership_status: string;
+  isrc_code: string | null;
+  rights_holder_name: string | null;
+  proof_type: string | null;
+  proof_blob_id: string | null;
+  proof_document_url: string | null;
+  audio_sha256: string | null;
+  verified_at: string | null;
+  rejection_reason: string | null;
 }
 
 export interface DbTransactionRow {
@@ -703,11 +738,11 @@ export interface DbMediaBlobRow {
 }
 
 export function saveMediaBlob(params: {
-  kind: 'audio' | 'cover';
+  kind: 'audio' | 'cover' | 'proof';
   filename: string;
   mimeType: string;
   buffer: Buffer;
-}): string {
+}): { id: string; sha256: string } {
   const id = `blob_${params.kind}_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
   const sha256 = crypto.createHash('sha256').update(params.buffer).digest('hex');
   db.prepare(`
@@ -722,7 +757,18 @@ export function saveMediaBlob(params: {
     sha256,
     new Uint8Array(params.buffer)
   );
-  return id;
+  return { id, sha256 };
+}
+
+export function findTrackByAudioSha256(sha256: string, excludeTrackId?: string): DbTrackRow | undefined {
+  if (excludeTrackId) {
+    return db
+      .prepare('SELECT * FROM tracks WHERE audio_sha256 = ? AND id != ? LIMIT 1')
+      .get(sha256, excludeTrackId) as unknown as DbTrackRow | undefined;
+  }
+  return db
+    .prepare('SELECT * FROM tracks WHERE audio_sha256 = ? LIMIT 1')
+    .get(sha256) as unknown as DbTrackRow | undefined;
 }
 
 export function getMediaBlob(id: string): DbMediaBlobRow | undefined {
@@ -824,6 +870,17 @@ export function mapTrackRow(row: DbTrackRow): Track {
     bpm: row.bpm,
     keyFreq: row.key_freq,
     mood: row.mood as Track['mood'],
+    ownershipStatus:
+      row.ownership_status === 'pending' || row.ownership_status === 'rejected'
+        ? (row.ownership_status as OwnershipStatus)
+        : 'verified',
+    isrcCode: row.isrc_code ?? undefined,
+    rightsHolderName: row.rights_holder_name ?? undefined,
+    proofType: (row.proof_type as OwnershipProofType) ?? undefined,
+    proofDocumentUrl: row.proof_document_url ?? undefined,
+    audioSha256: row.audio_sha256 ?? undefined,
+    verifiedAt: row.verified_at ? formatShortDate(row.verified_at) : undefined,
+    rejectionReason: row.rejection_reason ?? undefined,
   };
 }
 

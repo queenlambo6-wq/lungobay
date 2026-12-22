@@ -290,17 +290,28 @@ export function BuyModal({
           </button>
         </div>
 
-        <div className="rounded-md bg-light-surface-container-low border border-light-outline-variant p-4 flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            <p className="font-title text-title-md text-light-on-surface truncate">{track.title}</p>
-            <p className="font-body text-body-md text-light-on-surface-variant truncate">
-              {track.artist} · {track.city}
-              {isBeat && track.bpm ? ` · ${track.bpm} BPM` : ''}
-            </p>
+        <div className="rounded-md bg-light-surface-container-low border border-light-outline-variant p-4 flex flex-col gap-2">
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="font-title text-title-md text-light-on-surface truncate">{track.title}</p>
+              <p className="font-body text-body-md text-light-on-surface-variant truncate">
+                {track.artist} · {track.city}
+                {isBeat && track.bpm ? ` · ${track.bpm} BPM` : ''}
+              </p>
+            </div>
+            <span className="font-mono text-mono-md text-studio-red font-semibold tabular-nums shrink-0">
+              {formatXAF(finalAmount)}
+            </span>
           </div>
-          <span className="font-mono text-mono-md text-studio-red font-semibold tabular-nums shrink-0">
-            {formatXAF(finalAmount)}
-          </span>
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-light-outline-variant text-[11px]">
+            <span className="inline-flex items-center gap-1 font-label text-emerald-700">
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span>Verified Authentic · Rights: {track.rightsHolderName || track.artist}</span>
+            </span>
+            {track.isrcCode && (
+              <span className="font-mono text-light-on-surface-variant">ISRC: {track.isrcCode}</span>
+            )}
+          </div>
         </div>
 
         {step === 'done' && settledPurchase ? (

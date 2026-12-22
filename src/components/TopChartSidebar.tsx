@@ -1,4 +1,4 @@
-import { Zap, Play, Pause, Check } from 'lucide-react';
+import { Zap, Play, Pause, Check, Clock } from 'lucide-react';
 import { Track } from '../types';
 import { formatXAF } from '../data/catalog';
 import { CoverArt } from './CoverArt';
@@ -93,7 +93,7 @@ export function TopChartSidebar({
                   <Check className="w-3.5 h-3.5" />
                   {t('owned')}
                 </span>
-              ) : (
+              ) : (track.ownershipStatus || 'verified') === 'verified' ? (
                 <button
                   type="button"
                   onClick={() => onBuyTrack(track)}
@@ -101,6 +101,11 @@ export function TopChartSidebar({
                 >
                   {formatXAF(track.price)}
                 </button>
+              ) : (
+                <span className="shrink-0 inline-flex items-center gap-1 font-label text-xs text-amber-700">
+                  <Clock className="w-3 h-3" />
+                  Pending
+                </span>
               )}
             </li>
           );

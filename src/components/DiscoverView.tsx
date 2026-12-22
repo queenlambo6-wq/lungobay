@@ -1,4 +1,17 @@
-import { BadgeCheck, Play, Pause, Search, Menu, Check, ArrowRight, Download } from 'lucide-react';
+import {
+  BadgeCheck,
+  Play,
+  Pause,
+  Search,
+  Menu,
+  Check,
+  ArrowRight,
+  Download,
+  Heart,
+  ListPlus,
+  ShieldCheck,
+  Clock,
+} from 'lucide-react';
 import { Genre, ReleaseEP, Track } from '../types';
 import { ASSETS, GENRE_FILTERS, formatXAF } from '../data/catalog';
 import { CoverArt } from './CoverArt';
@@ -13,10 +26,13 @@ interface DiscoverViewProps {
   currentTrackId: string;
   isPlaying: boolean;
   purchasedTrackIds: Set<string>;
+  likedTrackIds: Set<string>;
   onSearchChange: (q: string) => void;
   onSelectGenre: (genre: 'all' | Genre) => void;
   onToggleShowAll: () => void;
   onPlayTrack: (track: Track) => void;
+  onToggleLike: (track: Track) => void;
+  onAddToQueue: (track: Track) => void;
   onBuyTrack: (track: Track) => void;
   onOpenEpCheckout: (option: 'ep' | 'single') => void;
   onOpenBeatsStore: () => void;
@@ -36,10 +52,13 @@ export function DiscoverView({
   currentTrackId,
   isPlaying,
   purchasedTrackIds,
+  likedTrackIds,
   onSearchChange,
   onSelectGenre,
   onToggleShowAll,
   onPlayTrack,
+  onToggleLike,
+  onAddToQueue,
   onBuyTrack,
   onOpenEpCheckout,
   onOpenBeatsStore,
@@ -280,6 +299,8 @@ export function DiscoverView({
             {filteredSongs.map((track) => {
               const active = currentTrackId === track.id && isPlaying;
               const owned = purchasedTrackIds.has(track.id);
+              const liked = likedTrackIds.has(track.id);
+              const isVerified = (track.ownershipStatus || 'verified') === 'verified';
               return (
                 <article
                   key={track.id}
@@ -295,6 +316,45 @@ export function DiscoverView({
                         fallbackTo={track.coverAccent?.to}
                         className="w-full aspect-square rounded-md object-cover transition-transform duration-200 group-hover:scale-[1.02]"
                       />
+                      <div className="absolute top-2.5 left-2.5 flex items-center gap-1">
+                        {isVerified ? (
+                          <span
+                            title={`Verified Authentic · Rights Holder: ${track.rightsHolderName || track.artist}`}
+                            className="inline-flex items-center gap-1 rounded-full bg-black/75 backdrop-blur-sm text-emerald-300 px-2 py-0.5 font-label text-[10px]"
+                          >
+                            <ShieldCheck className="w-3 h-3" />
+                            <span>Verified</span>
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/90 text-studio-black px-2 py-0.5 font-label text-[10px]">
+                            <Clock className="w-3 h-3" />
+                            <span>Pending Rights</span>
+                          </span>
+                        )}
+                      </div>
+                      <div className="absolute top-2.5 right-2.5 flex items-center gap-1">
+                        <button
+                          type="button"
+                          aria-label={liked ? `Unlike ${track.title}` : `Like ${track.title}`}
+                          onClick={() => onToggleLike(track)}
+                          className={`w-8 h-8 rounded-full backdrop-blur-sm flex items-center justify-center transition-colors ${
+                            liked
+                              ? 'bg-studio-red text-white'
+                              : 'bg-black/65 text-white/90 hover:bg-black/85'
+                          }`}
+                        >
+                          <Heart className={`w-3.5 h-3.5 ${liked ? 'fill-current' : ''}`} />
+                        </button>
+                        <button
+                          type="button"
+                          title="Add to Up Next Queue"
+                          aria-label={`Add ${track.title} to queue`}
+                          onClick={() => onAddToQueue(track)}
+                          className="w-8 h-8 rounded-full bg-black/65 backdrop-blur-sm text-white/90 hover:bg-black/85 flex items-center justify-center transition-colors"
+                        >
+                          <ListPlus className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                       <button
                         type="button"
                         aria-label={`${active ? 'Pause' : 'Play'} ${track.title}`}
@@ -328,7 +388,7 @@ export function DiscoverView({
                         <Check className="w-3.5 h-3.5" />
                         {t('owned')}
                       </span>
-                    ) : (
+                    ) : isVerified ? (
                       <button
                         type="button"
                         onClick={() => onBuyTrack(track)}
@@ -336,6 +396,11 @@ export function DiscoverView({
                       >
                         {t('buyTrack')}
                       </button>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 font-label text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-0.5">
+                        <Clock className="w-3 h-3" />
+                        <span>Pending Check</span>
+                      </span>
                     )}
                   </div>
                 </article>

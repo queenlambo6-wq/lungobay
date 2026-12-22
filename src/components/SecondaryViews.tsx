@@ -10,6 +10,9 @@ import {
   ArrowRight,
   Mail,
   FileText,
+  Heart,
+  ShieldCheck,
+  Clock,
 } from 'lucide-react';
 import { ArtistProfile, PurchaseRecord, Track } from '../types';
 import { formatXAF } from '../data/catalog';
@@ -188,7 +191,7 @@ export function ChartsView({
                         <Check className="w-3.5 h-3.5" />
                         {track.kind === 'beat' ? t('licensed') : t('owned')}
                       </span>
-                    ) : (
+                    ) : (track.ownershipStatus || 'verified') === 'verified' ? (
                       <button
                         type="button"
                         onClick={() => onBuyTrack(track)}
@@ -196,6 +199,11 @@ export function ChartsView({
                       >
                         {formatXAF(track.price)}
                       </button>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 font-label text-xs text-amber-700">
+                        <Clock className="w-3 h-3" />
+                        Pending
+                      </span>
                     )}
                   </td>
                 </tr>
@@ -211,10 +219,12 @@ export function ChartsView({
 interface LibraryViewProps {
   tracks: Track[];
   purchasedTrackIds: Set<string>;
+  likedTrackIds: Set<string>;
   purchases: PurchaseRecord[];
   currentTrackId: string;
   isPlaying: boolean;
   onPlayTrack: (track: Track) => void;
+  onToggleLike: (track: Track) => void;
   onDownloadTrack: (track: Track) => void;
   onGoToDiscover: () => void;
   onGoToBeats: () => void;
@@ -225,10 +235,12 @@ interface LibraryViewProps {
 export function LibraryView({
   tracks,
   purchasedTrackIds,
+  likedTrackIds,
   purchases,
   currentTrackId,
   isPlaying,
   onPlayTrack,
+  onToggleLike,
   onDownloadTrack,
   onGoToDiscover,
   onGoToBeats,
@@ -237,6 +249,7 @@ export function LibraryView({
 }: LibraryViewProps) {
   const { t, tierInfo, lang } = useI18n();
   const ownedTracks = tracks.filter((tr) => purchasedTrackIds.has(tr.id));
+  const likedTracks = tracks.filter((tr) => likedTrackIds.has(tr.id));
   const [emailingPurchaseId, setEmailingPurchaseId] = useState<string | null>(null);
   const [emailInput, setEmailInput] = useState('');
   const [emailStatusMsg, setEmailStatusMsg] = useState<Record<string, string>>({});
@@ -289,6 +302,79 @@ export function LibraryView({
         </div>
         <LanguageToggle variant="light" />
       </header>
+
+      {/* Spotify-style Liked Songs Playlist Section */}
+      {likedTracks.length > 0 && (
+        <section className="flex flex-col gap-3">
+          <div className="rounded-lg bg-studio-black text-white p-5 flex items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5">
+              <div className="w-12 h-12 rounded-md bg-studio-red text-white flex items-center justify-center shrink-0">
+                <Heart className="w-6 h-6 fill-current" />
+              </div>
+              <div>
+                <h2 className="font-headline text-title-lg text-white">
+                  {lang === 'fr' ? 'Titres Likés' : 'Liked Songs'}
+                </h2>
+                <p className="font-label text-label-sm text-studio-muted">
+                  {likedTracks.length} {lang === 'fr' ? 'titres sauvegardés' : 'saved tracks'} · HD Stream Ready
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => onPlayTrack(likedTracks[0])}
+              className="inline-flex items-center gap-2 rounded-full bg-studio-red text-white px-5 py-2.5 font-label text-label-sm hover:bg-studio-red-hover transition-colors"
+            >
+              <Play className="w-4 h-4 fill-current" />
+              <span>{lang === 'fr' ? 'Tout lire' : 'Play All'}</span>
+            </button>
+          </div>
+
+          <div className="rounded-lg bg-white border border-light-outline-variant divide-y divide-light-outline-variant">
+            {likedTracks.map((track) => {
+              const active = currentTrackId === track.id && isPlaying;
+              return (
+                <div key={track.id} className="p-3.5 flex items-center justify-between gap-3">
+                  <button
+                    type="button"
+                    onClick={() => onPlayTrack(track)}
+                    className="flex items-center gap-3 min-w-0 flex-1 text-left"
+                  >
+                    <CoverArt
+                      src={track.cover}
+                      alt={track.title}
+                      fallbackLabel={track.coverAccent?.label}
+                      fallbackFrom={track.coverAccent?.from}
+                      fallbackTo={track.coverAccent?.to}
+                      className="w-11 h-11 rounded-md object-cover shrink-0"
+                    />
+                    <div className="min-w-0">
+                      <p className="font-title text-title-md text-light-on-surface truncate flex items-center gap-1.5">
+                        <span>{track.title}</span>
+                        {track.ownershipStatus === 'verified' && (
+                          <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                        )}
+                        {active && <Pause className="w-3.5 h-3.5 text-studio-red fill-current" />}
+                      </p>
+                      <p className="font-label text-label-sm text-light-on-surface-variant truncate">
+                        {track.artist} · {track.city} · {track.duration}
+                      </p>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onToggleLike(track)}
+                    aria-label={`Remove ${track.title} from Liked Songs`}
+                    className="p-2 rounded-full text-studio-red hover:bg-light-surface-container-low"
+                  >
+                    <Heart className="w-4 h-4 fill-current" />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {ownedTracks.length === 0 ? (
         <div className="rounded-lg bg-white border border-light-outline-variant p-8 sm:p-12 flex flex-col items-center text-center gap-4">

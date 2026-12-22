@@ -40,11 +40,12 @@ import {
   INITIAL_TRACKS,
   formatXAF,
 } from './data/catalog';
-import { audioEngine, downloadTrackWav } from './utils/audioEngine';
+import { audioEngine, downloadTrackWav, RepeatMode } from './utils/audioEngine';
 import { DiscoverView } from './components/DiscoverView';
 import { BeatsStoreView } from './components/BeatsStoreView';
 import { TopChartSidebar } from './components/TopChartSidebar';
 import { PlayerDock } from './components/PlayerDock';
+import { NowPlayingOverlay } from './components/NowPlayingOverlay';
 import { BuyModal } from './components/BuyModal';
 import { CheckoutView } from './components/CheckoutView';
 import { ArtistStudioView } from './components/ArtistStudioView';
@@ -86,6 +87,7 @@ export default function App() {
   const [featuredEp, setFeaturedEp] = useState<ReleaseEP>(FEATURED_EP);
   const [artists, setArtists] = useState<ArtistProfile[]>(INITIAL_ARTISTS);
   const [purchasedList, setPurchasedList] = useState<string[]>([]);
+  const [likedList, setLikedList] = useState<string[]>([]);
   const [purchases, setPurchases] = useState<PurchaseRecord[]>([]);
   const [payouts, setPayouts] = useState<PayoutRecord[]>([]);
   const [feeConfig, setFeeConfig] = useState<PlatformFeeConfig | null>(null);
@@ -106,6 +108,10 @@ export default function App() {
   const [audioDurationSec, setAudioDurationSec] = useState<number>(INITIAL_TRACKS[0].durationSec);
   const [volume, setVolume] = useState<number>(0.85);
   const [isMuted, setIsMuted] = useState<boolean>(false);
+  const [shuffle, setShuffle] = useState<boolean>(false);
+  const [repeatMode, setRepeatMode] = useState<RepeatMode>('all');
+  const [queueTrackIds, setQueueTrackIds] = useState<string[]>([]);
+  const [nowPlayingOpen, setNowPlayingOpen] = useState<boolean>(false);
   const recordedStreamIds = useRef<Set<string>>(new Set());
 
   // Modals & Drawers
@@ -150,6 +156,7 @@ export default function App() {
       if (data.featuredEp) setFeaturedEp(data.featuredEp);
       if (data.artists.length > 0) setArtists(data.artists);
       setPurchasedList(data.purchasedTrackIds);
+      if (Array.isArray(data.likedTrackIds)) setLikedList(data.likedTrackIds);
       setPurchases(data.purchases);
       setPayouts(data.payouts);
       setFeeConfig(data.feeConfig);
@@ -198,11 +205,30 @@ export default function App() {
   }, [lang, refreshBootstrap, showGlobalNotice]);
 
   const purchasedTrackIds = useMemo(() => new Set(purchasedList), [purchasedList]);
+  const likedTrackIds = useMemo(() => new Set(likedList), [likedList]);
 
   const currentTrack = useMemo(
     () => tracks.find((t) => t.id === currentTrackId) || tracks[0],
     [tracks, currentTrackId]
   );
+
+  const queuedTracks = useMemo(
+    () =>
+      queueTrackIds
+        .map((id) => tracks.find((tr) => tr.id === id))
+        .filter((tr): tr is Track => Boolean(tr)),
+    [queueTrackIds, tracks]
+  );
+
+  const upNextTracks = useMemo(() => {
+    const idx = tracks.findIndex((t) => t.id === currentTrackId);
+    const ordered: Track[] = [];
+    for (let i = 1; i <= Math.min(10, tracks.length - 1); i++) {
+      const nextItem = tracks[(idx + i) % tracks.length];
+      if (nextItem && nextItem.id !== currentTrackId) ordered.push(nextItem);
+    }
+    return ordered;
+  }, [tracks, currentTrackId]);
 
   const chartTracks = useMemo(() => {
     const curated = INITIAL_CHART_TRACK_IDS.map((id) => tracks.find((t) => t.id === id)).filter(
@@ -223,6 +249,7 @@ export default function App() {
       if (snap.duration > 0) setAudioDurationSec(snap.duration);
       setVolume(snap.volume);
       setIsMuted(snap.muted);
+      setRepeatMode(snap.repeatMode);
     });
     return () => {
       unsubscribe();
@@ -270,6 +297,10 @@ export default function App() {
   }, [isPlaying, isBuffering, currentTrack, recordStreamOnce]);
 
   const handlePrev = useCallback(() => {
+    if (progressSec > 3) {
+      audioEngine.seek(0);
+      return;
+    }
     const idx = tracks.findIndex((t) => t.id === currentTrackId);
     const prev = tracks[(idx - 1 + tracks.length) % tracks.length];
     setCurrentTrackId(prev.id);
@@ -279,19 +310,113 @@ export default function App() {
       audioEngine.start(prev);
       recordStreamOnce(prev);
     }
-  }, [tracks, currentTrackId, isPlaying, recordStreamOnce]);
+  }, [tracks, currentTrackId, isPlaying, progressSec, recordStreamOnce]);
+
+  const pickNextTrack = useCallback(
+    (forceAutoPlay = false) => {
+      if (queueTrackIds.length > 0) {
+        const [nextQueuedId, ...rest] = queueTrackIds;
+        const queuedTrack = tracks.find((tr) => tr.id === nextQueuedId);
+        setQueueTrackIds(rest);
+        if (queuedTrack) {
+          setCurrentTrackId(queuedTrack.id);
+          setProgressSec(0);
+          setAudioDurationSec(queuedTrack.durationSec);
+          if (isPlaying || forceAutoPlay) {
+            audioEngine.start(queuedTrack);
+            recordStreamOnce(queuedTrack);
+          }
+          return;
+        }
+      }
+
+      if (tracks.length === 0) return;
+      const idx = tracks.findIndex((t) => t.id === currentTrackId);
+      let next: Track;
+      if (shuffle && tracks.length > 1) {
+        const pool = tracks.filter((tr) => tr.id !== currentTrackId);
+        next = pool[Math.floor(Math.random() * pool.length)] || tracks[0];
+      } else {
+        if (forceAutoPlay && repeatMode === 'off' && idx === tracks.length - 1) {
+          return;
+        }
+        next = tracks[(idx + 1) % tracks.length];
+      }
+      setCurrentTrackId(next.id);
+      setProgressSec(0);
+      setAudioDurationSec(next.durationSec);
+      if (isPlaying || forceAutoPlay) {
+        audioEngine.start(next);
+        recordStreamOnce(next);
+      }
+    },
+    [queueTrackIds, tracks, currentTrackId, shuffle, repeatMode, isPlaying, recordStreamOnce]
+  );
 
   const handleNext = useCallback(() => {
-    const idx = tracks.findIndex((t) => t.id === currentTrackId);
-    const next = tracks[(idx + 1) % tracks.length];
-    setCurrentTrackId(next.id);
-    setProgressSec(0);
-    setAudioDurationSec(next.durationSec);
-    if (isPlaying) {
-      audioEngine.start(next);
-      recordStreamOnce(next);
-    }
-  }, [tracks, currentTrackId, isPlaying, recordStreamOnce]);
+    pickNextTrack(false);
+  }, [pickNextTrack]);
+
+  // Continuous Spotify / Apple Music auto-advance on track end
+  useEffect(() => {
+    return audioEngine.onEnded(() => {
+      pickNextTrack(true);
+    });
+  }, [pickNextTrack]);
+
+  // Wire OS lockscreen / headset Media Session controls
+  useEffect(() => {
+    audioEngine.setMediaSessionHandlers({
+      onPlay: () => {
+        if (currentTrack) {
+          audioEngine.start(currentTrack);
+          recordStreamOnce(currentTrack);
+        }
+      },
+      onPause: () => audioEngine.stop(),
+      onPrev: () => handlePrev(),
+      onNext: () => pickNextTrack(true),
+      onSeekTo: (sec) => audioEngine.seek(sec),
+    });
+  }, [currentTrack, handlePrev, pickNextTrack, recordStreamOnce]);
+
+  const handleCycleRepeat = useCallback(() => {
+    const order: RepeatMode[] = ['off', 'all', 'one'];
+    const next = order[(order.indexOf(repeatMode) + 1) % order.length];
+    setRepeatMode(next);
+    audioEngine.setRepeatMode(next);
+  }, [repeatMode]);
+
+  const handleToggleLike = useCallback(
+    async (track: Track) => {
+      const wasLiked = likedList.includes(track.id);
+      setLikedList((prev) =>
+        wasLiked ? prev.filter((id) => id !== track.id) : [track.id, ...prev]
+      );
+      try {
+        const res = await api.toggleLike(track.id);
+        setLikedList(res.likedTrackIds);
+      } catch {
+        // Revert if network fails
+        setLikedList((prev) =>
+          wasLiked ? [track.id, ...prev] : prev.filter((id) => id !== track.id)
+        );
+      }
+    },
+    [likedList]
+  );
+
+  const handleAddToQueue = useCallback(
+    (track: Track) => {
+      setQueueTrackIds((prev) => [...prev, track.id]);
+      showGlobalNotice(
+        lang === 'fr'
+          ? `"${track.title}" ajouté à la file d’attente.`
+          : `Added "${track.title}" to Up Next queue.`
+      );
+    },
+    [lang, showGlobalNotice]
+  );
 
   const handlePurchaseSettled = useCallback(
     (purchase: PurchaseRecord) => {
@@ -709,10 +834,13 @@ export default function App() {
                 currentTrackId={currentTrackId}
                 isPlaying={isPlaying}
                 purchasedTrackIds={purchasedTrackIds}
+                likedTrackIds={likedTrackIds}
                 onSearchChange={setSearchQuery}
                 onSelectGenre={(g) => setSelectedGenre(g)}
                 onToggleShowAll={() => setShowAllReleases((s) => !s)}
                 onPlayTrack={handlePlayTrack}
+                onToggleLike={(tr) => void handleToggleLike(tr)}
+                onAddToQueue={handleAddToQueue}
                 onBuyTrack={(track) => setBuyModalTrack(track)}
                 onOpenEpCheckout={openEpCheckout}
                 onOpenBeatsStore={() => navigate('beats')}
@@ -730,7 +858,10 @@ export default function App() {
                 currentTrackId={currentTrackId}
                 isPlaying={isPlaying}
                 purchasedTrackIds={purchasedTrackIds}
+                likedTrackIds={likedTrackIds}
                 onPlayTrack={handlePlayTrack}
+                onToggleLike={(tr) => void handleToggleLike(tr)}
+                onAddToQueue={handleAddToQueue}
                 onLicenseBeat={(beat) => setBuyModalTrack(beat)}
                 onOpenStudioUpload={() => openStudio('upload', 'beat')}
                 onOpenMobileMenu={() => setMobileMenuOpen(true)}
@@ -753,10 +884,12 @@ export default function App() {
               <LibraryView
                 tracks={tracks}
                 purchasedTrackIds={purchasedTrackIds}
+                likedTrackIds={likedTrackIds}
                 purchases={purchases}
                 currentTrackId={currentTrackId}
                 isPlaying={isPlaying}
                 onPlayTrack={handlePlayTrack}
+                onToggleLike={(tr) => void handleToggleLike(tr)}
                 onDownloadTrack={downloadTrackWav}
                 onGoToDiscover={() => navigate('discover')}
                 onGoToBeats={() => navigate('beats')}
@@ -800,6 +933,10 @@ export default function App() {
         durationSec={audioDurationSec}
         volume={volume}
         isMuted={isMuted}
+        shuffle={shuffle}
+        repeatMode={repeatMode}
+        isLiked={likedTrackIds.has(currentTrack.id)}
+        queueCount={queueTrackIds.length}
         isOwned={purchasedTrackIds.has(currentTrack.id)}
         onTogglePlay={handleTogglePlay}
         onPrev={handlePrev}
@@ -807,6 +944,46 @@ export default function App() {
         onSeek={(sec) => audioEngine.seek(sec)}
         onVolumeChange={(v) => audioEngine.setVolume(v)}
         onToggleMute={() => audioEngine.setMuted(!isMuted)}
+        onToggleShuffle={() => setShuffle((s) => !s)}
+        onCycleRepeat={handleCycleRepeat}
+        onToggleLike={(tr) => void handleToggleLike(tr)}
+        onOpenNowPlaying={() => setNowPlayingOpen(true)}
+        onBuy={(track) => setBuyModalTrack(track)}
+        onDownload={downloadTrackWav}
+      />
+
+      {/* Full-Screen Spotify / Apple Music Now Playing & Queue Overlay */}
+      <NowPlayingOverlay
+        open={nowPlayingOpen}
+        track={currentTrack}
+        isPlaying={isPlaying}
+        isBuffering={isBuffering}
+        audioError={audioError}
+        progressSec={progressSec}
+        durationSec={audioDurationSec}
+        volume={volume}
+        isMuted={isMuted}
+        shuffle={shuffle}
+        repeatMode={repeatMode}
+        isLiked={likedTrackIds.has(currentTrack.id)}
+        isOwned={purchasedTrackIds.has(currentTrack.id)}
+        queuedTracks={queuedTracks}
+        upNextTracks={upNextTracks}
+        onClose={() => setNowPlayingOpen(false)}
+        onTogglePlay={handleTogglePlay}
+        onPrev={handlePrev}
+        onNext={handleNext}
+        onSeek={(sec) => audioEngine.seek(sec)}
+        onVolumeChange={(v) => audioEngine.setVolume(v)}
+        onToggleMute={() => audioEngine.setMuted(!isMuted)}
+        onToggleShuffle={() => setShuffle((s) => !s)}
+        onCycleRepeat={handleCycleRepeat}
+        onToggleLike={(tr) => void handleToggleLike(tr)}
+        onPlayTrack={handlePlayTrack}
+        onRemoveFromQueue={(idx) =>
+          setQueueTrackIds((prev) => prev.filter((_, i) => i !== idx))
+        }
+        onClearQueue={() => setQueueTrackIds([])}
         onBuy={(track) => setBuyModalTrack(track)}
         onDownload={downloadTrackWav}
       />

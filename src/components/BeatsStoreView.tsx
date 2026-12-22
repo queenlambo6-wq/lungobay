@@ -1,5 +1,17 @@
 import { useState } from 'react';
-import { Play, Pause, Search, Menu, Check, Sliders, ArrowUpRight } from 'lucide-react';
+import {
+  Play,
+  Pause,
+  Search,
+  Menu,
+  Check,
+  Sliders,
+  ArrowUpRight,
+  Heart,
+  ListPlus,
+  ShieldCheck,
+  Clock,
+} from 'lucide-react';
 import { Genre, Track } from '../types';
 import { GENRE_FILTERS, formatXAF } from '../data/catalog';
 import { CoverArt } from './CoverArt';
@@ -10,7 +22,10 @@ interface BeatsStoreViewProps {
   currentTrackId: string;
   isPlaying: boolean;
   purchasedTrackIds: Set<string>;
+  likedTrackIds: Set<string>;
   onPlayTrack: (track: Track) => void;
+  onToggleLike: (track: Track) => void;
+  onAddToQueue: (track: Track) => void;
   onLicenseBeat: (track: Track) => void;
   onOpenStudioUpload: () => void;
   onOpenMobileMenu: () => void;
@@ -21,7 +36,10 @@ export function BeatsStoreView({
   currentTrackId,
   isPlaying,
   purchasedTrackIds,
+  likedTrackIds,
   onPlayTrack,
+  onToggleLike,
+  onAddToQueue,
   onLicenseBeat,
   onOpenStudioUpload,
   onOpenMobileMenu,
@@ -171,6 +189,8 @@ export function BeatsStoreView({
           {filtered.map((beat) => {
             const active = currentTrackId === beat.id && isPlaying;
             const owned = purchasedTrackIds.has(beat.id);
+            const liked = likedTrackIds.has(beat.id);
+            const isVerified = (beat.ownershipStatus || 'verified') === 'verified';
             const leasePrice = beat.beatPrices?.lease ?? beat.price;
             const stemsPrice = beat.beatPrices?.stems ?? Math.round(leasePrice * 2.2);
 
@@ -208,13 +228,29 @@ export function BeatsStoreView({
                   </button>
 
                   <div className="min-w-0 flex-1">
-                    <button
-                      type="button"
-                      onClick={() => onPlayTrack(beat)}
-                      className="font-title text-title-md text-light-on-surface hover:text-studio-red transition-colors text-left truncate block w-full"
-                    >
-                      {beat.title}
-                    </button>
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => onPlayTrack(beat)}
+                        className="font-title text-title-md text-light-on-surface hover:text-studio-red transition-colors text-left truncate"
+                      >
+                        {beat.title}
+                      </button>
+                      {isVerified ? (
+                        <span
+                          title={`Verified Authentic Beat · Rights: ${beat.rightsHolderName || beat.artist}`}
+                          className="inline-flex items-center gap-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-700 px-1.5 py-0.5 font-label text-[10px] shrink-0"
+                        >
+                          <ShieldCheck className="w-3 h-3" />
+                          <span>Verified</span>
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-0.5 rounded bg-amber-50 border border-amber-200 text-amber-700 px-1.5 py-0.5 font-label text-[10px] shrink-0">
+                          <Clock className="w-3 h-3" />
+                          <span>Pending</span>
+                        </span>
+                      )}
+                    </div>
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-body-md text-light-on-surface-variant mt-0.5">
                       <span>{beat.artist}</span>
                       <span aria-hidden="true">·</span>
@@ -236,7 +272,31 @@ export function BeatsStoreView({
                 </div>
 
                 {/* License CTA */}
-                <div className="flex items-center justify-between sm:justify-end gap-4 shrink-0 border-t sm:border-t-0 border-light-outline-variant pt-3 sm:pt-0">
+                <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0 border-t sm:border-t-0 border-light-outline-variant pt-3 sm:pt-0">
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      aria-label={liked ? `Unlike ${beat.title}` : `Like ${beat.title}`}
+                      onClick={() => onToggleLike(beat)}
+                      className={`w-8 h-8 rounded-md border flex items-center justify-center transition-colors ${
+                        liked
+                          ? 'bg-studio-red border-studio-red text-white'
+                          : 'border-light-outline-variant text-light-on-surface-variant hover:text-studio-red hover:border-studio-red'
+                      }`}
+                    >
+                      <Heart className={`w-3.5 h-3.5 ${liked ? 'fill-current' : ''}`} />
+                    </button>
+                    <button
+                      type="button"
+                      title="Add to Up Next Queue"
+                      aria-label={`Add ${beat.title} to queue`}
+                      onClick={() => onAddToQueue(beat)}
+                      className="w-8 h-8 rounded-md border border-light-outline-variant text-light-on-surface-variant hover:text-studio-black hover:border-studio-black flex items-center justify-center transition-colors"
+                    >
+                      <ListPlus className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
                   <div className="text-left sm:text-right">
                     <p className="font-mono text-mono-md text-light-on-surface tabular-nums">
                       {t('fromPrice')} {formatXAF(leasePrice)}
@@ -251,7 +311,7 @@ export function BeatsStoreView({
                       <Check className="w-4 h-4 text-studio-red" />
                       {t('licensed')}
                     </span>
-                  ) : (
+                  ) : isVerified ? (
                     <button
                       type="button"
                       onClick={() => onLicenseBeat(beat)}
@@ -259,6 +319,11 @@ export function BeatsStoreView({
                     >
                       {t('licenseBeat')}
                     </button>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 border border-amber-200 text-amber-800 px-3 py-2 font-label text-xs whitespace-nowrap">
+                      <Clock className="w-3.5 h-3.5" />
+                      <span>Pending Rights</span>
+                    </span>
                   )}
                 </div>
               </div>

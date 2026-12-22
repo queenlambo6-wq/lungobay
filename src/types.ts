@@ -20,6 +20,15 @@ export type CatalogItemKind = 'song' | 'beat';
 
 export type AccountTier = 'free' | 'featured' | 'gold';
 
+export type OwnershipStatus = 'verified' | 'pending' | 'rejected';
+
+export type OwnershipProofType =
+  | 'sonacam_cert'
+  | 'isrc_distributor'
+  | 'daw_stems_proof'
+  | 'split_sheet'
+  | 'id_declaration';
+
 export interface AccountPlanDefinition {
   id: AccountTier;
   name: string;
@@ -108,6 +117,15 @@ export interface Track {
   bpm: number;
   keyFreq: number;
   mood: 'makossa' | 'afropop' | 'bikutsi' | 'mbole' | 'soul' | 'hiphop';
+  // Ownership & Copyright Authenticity
+  ownershipStatus?: OwnershipStatus;
+  isrcCode?: string;
+  rightsHolderName?: string;
+  proofType?: OwnershipProofType;
+  proofDocumentUrl?: string;
+  audioSha256?: string;
+  verifiedAt?: string;
+  rejectionReason?: string;
 }
 
 export interface ReleaseEP {

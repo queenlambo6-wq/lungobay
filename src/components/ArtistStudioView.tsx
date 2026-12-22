@@ -19,6 +19,11 @@ import {
   Radio,
   Trash2,
   Pencil,
+  ShieldCheck,
+  Clock,
+  AlertTriangle,
+  FileCheck2,
+  Fingerprint,
 } from 'lucide-react';
 import {
   AuthUser,
@@ -27,6 +32,7 @@ import {
   FapshiGatewayStatus,
   Genre,
   MoMoNetwork,
+  OwnershipProofType,
   PayoutRecord,
   PlatformFeeConfig,
   StudioTab,
@@ -117,10 +123,16 @@ export function ArtistStudioView({
   const [walletNetInput, setWalletNetInput] = useState<MoMoNetwork>(user?.momoNetwork || 'mtn');
   const [savingWallet, setSavingWallet] = useState(false);
 
-  // Inline track editor
+  // Inline track editor & ownership proof resubmission
   const [editingTrackId, setEditingTrackId] = useState<string | null>(null);
   const [editTrackTitle, setEditTrackTitle] = useState('');
   const [editTrackCity, setEditTrackCity] = useState('');
+  const [proofTrackId, setProofTrackId] = useState<string | null>(null);
+  const [resubmitHolder, setResubmitHolder] = useState('');
+  const [resubmitProofType, setResubmitProofType] = useState<OwnershipProofType>('sonacam_cert');
+  const [resubmitIsrc, setResubmitIsrc] = useState('');
+  const [resubmitFile, setResubmitFile] = useState<File | null>(null);
+  const [submittingProof, setSubmittingProof] = useState(false);
 
   // Live Fapshi gateway balances
   const [gwDetails, setGwDetails] = useState<FapshiGatewayStatus | null>(fapshiStatus);
@@ -139,6 +151,11 @@ export function ArtistStudioView({
   const [uploadExclusivePrice, setUploadExclusivePrice] = useState('120000');
   const [audioFile, setAudioFile] = useState<File | null>(null);
   const [coverFile, setCoverFile] = useState<File | null>(null);
+  const [rightsHolderName, setRightsHolderName] = useState(user?.name || '');
+  const [proofType, setProofType] = useState<OwnershipProofType>('sonacam_cert');
+  const [isrcCode, setIsrcCode] = useState('');
+  const [proofFile, setProofFile] = useState<File | null>(null);
+  const [ownershipAttestation, setOwnershipAttestation] = useState(false);
   const [uploadError, setUploadError] = useState('');
   const [uploading, setUploading] = useState(false);
 
@@ -160,6 +177,7 @@ export function ArtistStudioView({
       setWalletPhoneInput(user.momoPhone);
       setWalletNetInput(user.momoNetwork);
       setUploadCity(user.city || 'Douala');
+      setRightsHolderName(user.name || '');
     }
   }, [user]);
 
@@ -353,6 +371,24 @@ export function ArtistStudioView({
       return;
     }
 
+    if (!rightsHolderName.trim()) {
+      setUploadError(
+        lang === 'fr'
+          ? 'Indiquez le nom légal du titulaire des droits d’auteur.'
+          : 'Enter the legal copyright / master rights holder name.'
+      );
+      return;
+    }
+
+    if (!ownershipAttestation) {
+      setUploadError(
+        lang === 'fr'
+          ? 'Vous devez certifier que vous détenez 100 % des droits avant de vendre.'
+          : 'You must confirm the legal ownership attestation before submitting.'
+      );
+      return;
+    }
+
     setUploadError('');
     setUploading(true);
     try {
@@ -368,23 +404,31 @@ export function ArtistStudioView({
         stemsPrice: uploadKind === 'beat' ? parseInt(uploadStemsPrice || '35000', 10) : undefined,
         exclusivePrice:
           uploadKind === 'beat' ? parseInt(uploadExclusivePrice || '120000', 10) : undefined,
+        rightsHolderName: rightsHolderName.trim(),
+        proofType,
+        isrcCode: isrcCode.trim() || undefined,
+        attestation: true,
         audioFile,
         coverFile,
+        proofFile,
       });
 
       onTrackUploaded(res.track);
       setUploadTitle('');
       setAudioFile(null);
       setCoverFile(null);
+      setIsrcCode('');
+      setProofFile(null);
+      setOwnershipAttestation(false);
       setActiveTab('catalog');
       showNotice(
-        uploadKind === 'beat'
+        res.track.ownershipStatus === 'verified'
           ? lang === 'fr'
-            ? 'Beat publié en direct dans la Boutique Beats.'
-            : 'Beat published live to the Beats Store & Discovery.'
+            ? 'Titre publié et vérifié pour la vente en direct !'
+            : 'Release published & verified for live sales!'
           : lang === 'fr'
-            ? 'Titre publié en direct sur Découvrir et dans votre Catalogue.'
-            : 'Song published live to Discovery and your Catalog.'
+            ? 'Titre publié en écoute ! En attente de vérification des droits par l’Admin pour activer les ventes.'
+            : 'Release uploaded for streaming! Pending Admin Ownership Authenticity review before sales unlock.'
       );
     } catch (err) {
       setUploadError(err instanceof ApiError ? err.message : 'Upload failed.');
@@ -711,16 +755,37 @@ export function ArtistStudioView({
                         className="w-12 h-12 rounded-md object-cover shrink-0"
                       />
                       <div className="min-w-0">
-                        <p className="font-title text-title-md text-light-on-surface truncate flex items-center gap-1.5">
-                          <span>{track.title}</span>
+                        <p className="font-title text-title-md text-light-on-surface truncate flex flex-wrap items-center gap-1.5">
+                          <span className="truncate">{track.title}</span>
                           {active && <Pause className="w-3.5 h-3.5 text-studio-red fill-current" />}
+                          {(track.ownershipStatus || 'verified') === 'verified' ? (
+                            <span className="inline-flex items-center gap-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-700 px-1.5 py-0.5 font-label text-[10px]">
+                              <ShieldCheck className="w-3 h-3" />
+                              <span>Verified</span>
+                            </span>
+                          ) : track.ownershipStatus === 'rejected' ? (
+                            <span className="inline-flex items-center gap-0.5 rounded bg-red-50 border border-red-200 text-studio-red px-1.5 py-0.5 font-label text-[10px]">
+                              <AlertTriangle className="w-3 h-3" />
+                              <span>Rejected</span>
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 px-1.5 py-0.5 font-label text-[10px]">
+                              <Clock className="w-3 h-3" />
+                              <span>Pending Rights</span>
+                            </span>
+                          )}
                         </p>
                         <p className="font-label text-label-sm text-light-on-surface-variant tabular-nums">
                           {track.kind === 'beat' ? `${t('beatWord')} · ${track.bpm} BPM` : track.genreLabel} ·{' '}
                           {track.streams.toLocaleString('en-US')} {t('playsWord')} · {track.buys}{' '}
                           {track.kind === 'beat' ? t('licensesWord') : t('buysWord')}
-                          {track.audioUrl ? ' · Master Audio' : ''}
+                          {track.isrcCode ? ` · ISRC ${track.isrcCode}` : ''}
                         </p>
+                        {track.ownershipStatus === 'rejected' && track.rejectionReason && (
+                          <p className="font-body text-xs text-studio-red mt-0.5">
+                            Rejection reason: {track.rejectionReason}
+                          </p>
+                        )}
                       </div>
                     </button>
 
@@ -775,6 +840,24 @@ export function ArtistStudioView({
                           }}
                         />
                       </label>
+                      <button
+                        type="button"
+                        title="Submit or update Ownership Authenticity proof"
+                        onClick={() => {
+                          if (proofTrackId === track.id) {
+                            setProofTrackId(null);
+                          } else {
+                            setProofTrackId(track.id);
+                            setResubmitHolder(track.rightsHolderName || user.name);
+                            setResubmitProofType(track.proofType || 'sonacam_cert');
+                            setResubmitIsrc(track.isrcCode || '');
+                            setResubmitFile(null);
+                          }
+                        }}
+                        className="p-1.5 rounded border border-light-outline-variant text-light-on-surface-variant hover:text-emerald-700 hover:border-emerald-500"
+                      >
+                        <ShieldCheck className="w-3.5 h-3.5" />
+                      </button>
                       <button
                         type="button"
                         title="Edit title & city"
@@ -847,6 +930,78 @@ export function ArtistStudioView({
                         >
                           Save
                         </button>
+                      </div>
+                    )}
+                    {proofTrackId === track.id && (
+                      <div className="w-full pt-3 mt-2 border-t border-light-outline-variant flex flex-col gap-2.5 bg-light-surface-container-low/70 rounded-md p-3">
+                        <p className="font-label text-xs text-light-on-surface flex items-center gap-1.5">
+                          <FileCheck2 className="w-4 h-4 text-studio-red" />
+                          <span>Submit Ownership Proof for &quot;{track.title}&quot;</span>
+                        </p>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                          <input
+                            type="text"
+                            value={resubmitHolder}
+                            onChange={(e) => setResubmitHolder(e.target.value)}
+                            placeholder="Legal Rights Holder Name"
+                            className="rounded border border-light-outline-variant bg-white px-2.5 py-1.5 font-body text-xs"
+                          />
+                          <select
+                            value={resubmitProofType}
+                            onChange={(e) => setResubmitProofType(e.target.value as OwnershipProofType)}
+                            className="rounded border border-light-outline-variant bg-white px-2.5 py-1.5 font-body text-xs"
+                          >
+                            <option value="sonacam_cert">SONACAM / SOCILADRA Cert</option>
+                            <option value="isrc_distributor">ISRC / Distributor Proof</option>
+                            <option value="daw_stems_proof">DAW Project / Stems Proof</option>
+                            <option value="split_sheet">Signed Split Sheet</option>
+                            <option value="id_declaration">National ID Declaration</option>
+                          </select>
+                          <input
+                            type="text"
+                            value={resubmitIsrc}
+                            onChange={(e) => setResubmitIsrc(e.target.value)}
+                            placeholder="ISRC (optional, e.g. CM-LB1-26-0001)"
+                            className="rounded border border-light-outline-variant bg-white px-2.5 py-1.5 font-mono text-xs"
+                          />
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label className="inline-flex items-center gap-1.5 rounded border border-dashed border-light-outline-variant bg-white px-3 py-1.5 font-label text-xs cursor-pointer hover:border-studio-black">
+                            <FileCheck2 className="w-3.5 h-3.5 text-studio-red" />
+                            <span>{resubmitFile ? resubmitFile.name : 'Attach Proof PDF / Image'}</span>
+                            <input
+                              type="file"
+                              accept=".pdf,image/jpeg,image/png,image/webp"
+                              className="hidden"
+                              onChange={(e) => setResubmitFile(e.target.files?.[0] || null)}
+                            />
+                          </label>
+                          <button
+                            type="button"
+                            disabled={submittingProof}
+                            onClick={async () => {
+                              setSubmittingProof(true);
+                              try {
+                                const res = await api.submitOwnershipProof(track.id, {
+                                  rightsHolderName: resubmitHolder.trim() || user.name,
+                                  proofType: resubmitProofType,
+                                  isrcCode: resubmitIsrc.trim() || undefined,
+                                  proofFile: resubmitFile,
+                                });
+                                onTrackPriceUpdated(res.track);
+                                setProofTrackId(null);
+                                showNotice(res.message);
+                              } catch (err) {
+                                showNotice(err instanceof ApiError ? err.message : 'Proof submission failed.');
+                              } finally {
+                                setSubmittingProof(false);
+                              }
+                            }}
+                            className="rounded bg-studio-red text-white px-3.5 py-1.5 font-label text-xs hover:bg-studio-red-hover disabled:opacity-60"
+                          >
+                            {submittingProof ? 'Submitting...' : 'Submit Proof for Review'}
+                          </button>
+                        </div>
                       </div>
                     )}
                   </div>
@@ -1130,6 +1285,112 @@ export function ArtistStudioView({
                   </div>
                 </div>
               )}
+
+              {/* Ownership & Authenticity Proof Section (Required Before Selling) */}
+              <div className="rounded-lg bg-light-surface-container-low border border-light-outline-variant p-4 flex flex-col gap-3">
+                <div className="flex items-start gap-2.5">
+                  <ShieldCheck className="w-5 h-5 text-studio-red shrink-0 mt-0.5" />
+                  <div>
+                    <h3 className="font-title text-title-md text-light-on-surface">
+                      {lang === 'fr'
+                        ? 'Authenticité & Preuve de Propriété (Obligatoire avant vente)'
+                        : 'Ownership Authenticity & Copyright Proof (Required Before Selling)'}
+                    </h3>
+                    <p className="font-body text-xs text-light-on-surface-variant mt-0.5">
+                      {lang === 'fr'
+                        ? 'Chaque fichier audio est protégé par empreinte SHA-256 anti-vol. Les ventes s’activent dès que l’Admin vérifie votre preuve.'
+                        : 'Every uploaded master is SHA-256 fingerprinted to block stolen re-uploads. Buyers can purchase once Admin verifies your ownership proof.'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="flex flex-col gap-1">
+                    <label htmlFor="upload-rights-holder" className="font-label text-xs text-light-on-surface-variant">
+                      Legal Rights Holder / Label Name *
+                    </label>
+                    <input
+                      id="upload-rights-holder"
+                      type="text"
+                      value={rightsHolderName}
+                      onChange={(e) => setRightsHolderName(e.target.value)}
+                      placeholder="e.g. Kezzy Westbeatz / Bamenda"
+                      className="rounded-md border border-light-outline-variant bg-white px-3 py-2 font-body text-sm"
+                    />
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <label htmlFor="upload-proof-type" className="font-label text-xs text-light-on-surface-variant">
+                      Authenticity Proof Type *
+                    </label>
+                    <select
+                      id="upload-proof-type"
+                      value={proofType}
+                      onChange={(e) => setProofType(e.target.value as OwnershipProofType)}
+                      className="rounded-md border border-light-outline-variant bg-white px-3 py-2 font-body text-sm"
+                    >
+                      <option value="sonacam_cert">SONACAM / SOCILADRA Certificate</option>
+                      <option value="isrc_distributor">ISRC / Distributor Dashboard Proof</option>
+                      <option value="daw_stems_proof">Original DAW Project &amp; Stems Proof</option>
+                      <option value="split_sheet">Signed Producer Split Sheet</option>
+                      <option value="id_declaration">Cameroon ID + Sworn Ownership Declaration</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="flex flex-col gap-1">
+                    <label htmlFor="upload-isrc" className="font-label text-xs text-light-on-surface-variant">
+                      ISRC Code (optional)
+                    </label>
+                    <input
+                      id="upload-isrc"
+                      type="text"
+                      value={isrcCode}
+                      onChange={(e) => setIsrcCode(e.target.value)}
+                      placeholder="e.g. CM-LB1-26-0102"
+                      className="rounded-md border border-light-outline-variant bg-white px-3 py-2 font-mono text-sm"
+                    />
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <span className="font-label text-xs text-light-on-surface-variant">
+                      Proof Document (PDF / JPG / PNG)
+                    </span>
+                    <label className="rounded-md border border-dashed border-light-outline-variant bg-white px-3 py-2 flex items-center gap-2 cursor-pointer hover:border-studio-black">
+                      <FileCheck2 className="w-4 h-4 text-studio-red shrink-0" />
+                      <span className="font-body text-xs text-light-on-surface truncate">
+                        {proofFile ? proofFile.name : 'Upload SONACAM / DAW / Split Sheet proof'}
+                      </span>
+                      <input
+                        type="file"
+                        accept=".pdf,image/jpeg,image/png,image/webp"
+                        className="hidden"
+                        onChange={(e) => setProofFile(e.target.files?.[0] || null)}
+                      />
+                    </label>
+                  </div>
+                </div>
+
+                <label className="flex items-start gap-2.5 pt-1 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={ownershipAttestation}
+                    onChange={(e) => {
+                      setOwnershipAttestation(e.target.checked);
+                      if (uploadError) setUploadError('');
+                    }}
+                    className="mt-1 accent-studio-red w-4 h-4 shrink-0"
+                  />
+                  <span className="font-body text-xs text-light-on-surface leading-relaxed">
+                    I legally attest that I own 100% of the master and publishing rights (or hold cleared splits) for this{' '}
+                    {uploadKind === 'beat' ? 'beat' : 'song'}, and I authorize Lungobay to verify its SHA-256 audio fingerprint and copyright documentation before unlocking commercial sales.
+                  </span>
+                </label>
+
+                <p className="font-mono text-[11px] text-light-on-surface-variant flex items-center gap-1.5">
+                  <Fingerprint className="w-3.5 h-3.5 text-studio-red shrink-0" />
+                  <span>Auto-checked against existing Lungobay SHA-256 master fingerprints on upload.</span>
+                </p>
+              </div>
 
               {uploadError && <p className="font-body text-xs text-studio-red">{uploadError}</p>}
 

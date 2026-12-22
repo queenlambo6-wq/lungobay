@@ -9,6 +9,8 @@ import type {
   FapshiGatewayStatus,
   Genre,
   MoMoNetwork,
+  OwnershipProofType,
+  OwnershipStatus,
   PayoutRecord,
   PlatformFeeConfig,
   PurchaseRecord,
@@ -69,6 +71,7 @@ export interface BootstrapPayload {
   featuredEp: ReleaseEP;
   artists: ArtistProfile[];
   purchasedTrackIds: string[];
+  likedTrackIds: string[];
   purchases: PurchaseRecord[];
   payouts: PayoutRecord[];
   feeConfig: PlatformFeeConfig;
@@ -180,6 +183,12 @@ export const api = {
       method: 'POST',
     }),
 
+  toggleLike: (trackId: string) =>
+    apiRequest<{ liked: boolean; likedTrackIds: string[] }>(
+      `/api/tracks/${encodeURIComponent(trackId)}/like`,
+      { method: 'POST' }
+    ),
+
   // Auth
   login: (email: string, password: string) =>
     apiRequest<{ user: AuthUser }>('/api/auth/login', {
@@ -275,6 +284,11 @@ export const api = {
     exclusivePrice?: number;
     audioFile?: File | null;
     coverFile?: File | null;
+    rightsHolderName: string;
+    proofType: OwnershipProofType;
+    isrcCode?: string;
+    proofFile?: File | null;
+    attestation: boolean;
   }) => {
     const fd = new FormData();
     fd.append('kind', payload.kind);
@@ -283,6 +297,10 @@ export const api = {
     fd.append('city', payload.city);
     fd.append('duration', payload.duration);
     fd.append('price', String(payload.price));
+    fd.append('rightsHolderName', payload.rightsHolderName);
+    fd.append('proofType', payload.proofType);
+    fd.append('attestation', String(payload.attestation));
+    if (payload.isrcCode) fd.append('isrcCode', payload.isrcCode);
     if (payload.bpm !== undefined) fd.append('bpm', String(payload.bpm));
     if (payload.musicalKey) fd.append('musicalKey', payload.musicalKey);
     if (payload.stemsPrice !== undefined) fd.append('stemsPrice', String(payload.stemsPrice));
@@ -290,11 +308,32 @@ export const api = {
       fd.append('exclusivePrice', String(payload.exclusivePrice));
     if (payload.audioFile) fd.append('audio', payload.audioFile);
     if (payload.coverFile) fd.append('cover', payload.coverFile);
+    if (payload.proofFile) fd.append('proof', payload.proofFile);
 
     return apiRequest<{ track: Track }>('/api/studio/tracks', {
       method: 'POST',
       body: fd,
     });
+  },
+
+  submitOwnershipProof: (
+    trackId: string,
+    payload: {
+      rightsHolderName: string;
+      proofType: OwnershipProofType;
+      isrcCode?: string;
+      proofFile?: File | null;
+    }
+  ) => {
+    const fd = new FormData();
+    fd.append('rightsHolderName', payload.rightsHolderName);
+    fd.append('proofType', payload.proofType);
+    if (payload.isrcCode) fd.append('isrcCode', payload.isrcCode);
+    if (payload.proofFile) fd.append('proof', payload.proofFile);
+    return apiRequest<{ track: Track; message: string }>(
+      `/api/studio/tracks/${encodeURIComponent(trackId)}/ownership-proof`,
+      { method: 'POST', body: fd }
+    );
   },
 
   updateTrack: (
@@ -379,6 +418,18 @@ export const api = {
     apiRequest<{ ok: boolean; deletedId: string }>(
       `/api/admin/tracks/${encodeURIComponent(trackId)}`,
       { method: 'DELETE' }
+    ),
+
+  reviewOwnership: (
+    trackId: string,
+    payload: { status: OwnershipStatus; reason?: string; isrcCode?: string }
+  ) =>
+    apiRequest<{ track: Track }>(
+      `/api/admin/tracks/${encodeURIComponent(trackId)}/ownership`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      }
     ),
 
   getDatabaseStats: () => apiRequest<DatabaseStatsPayload>('/api/admin/database/stats'),

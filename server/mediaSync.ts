@@ -277,24 +277,26 @@ export async function syncCatalogRealMediaToDatabase(options?: {
       const isMp3 = audio.mimeType.includes('mpeg') || audio.mimeType.includes('mp3');
       const ext = isMp3 ? '.mp3' : '.m4a';
       const normalizedMime = isMp3 ? 'audio/mpeg' : 'audio/mp4';
-      nextAudioBlobId = saveMediaBlob({
+      const savedAudio = saveMediaBlob({
         kind: 'audio',
         filename: `${tr.id}${ext}`,
         mimeType: normalizedMime,
         buffer: audio.buffer,
       });
+      nextAudioBlobId = savedAudio.id;
       audioBytes = audio.buffer.length;
       audiosStored++;
     }
 
     if (img) {
       const ext = img.mimeType.includes('png') ? '.png' : '.jpg';
-      nextCoverBlobId = saveMediaBlob({
+      const savedCover = saveMediaBlob({
         kind: 'cover',
         filename: `${tr.id}-cover${ext}`,
         mimeType: img.mimeType.includes('image/') ? img.mimeType : 'image/jpeg',
         buffer: img.buffer,
       });
+      nextCoverBlobId = savedCover.id;
       coverBytes = img.buffer.length;
       coversStored++;
     }

@@ -19,6 +19,11 @@ import {
   Database,
   Download,
   FileAudio,
+  ShieldCheck,
+  Clock,
+  AlertTriangle,
+  ExternalLink,
+  Fingerprint,
 } from 'lucide-react';
 import { AccountTier, AuthUser, PlatformFeeConfig } from '../types';
 import { AdminOverviewPayload, api, ApiError, DatabaseStatsPayload } from '../api/client';
@@ -26,7 +31,7 @@ import { formatXAF } from '../data/catalog';
 import { LanguageToggle, useI18n } from '../i18n';
 import { TierBadge } from './TierBadge';
 
-type AdminTab = 'overview' | 'fees' | 'users' | 'catalog' | 'ledger' | 'database';
+type AdminTab = 'overview' | 'rights' | 'fees' | 'users' | 'catalog' | 'ledger' | 'database';
 
 interface AdminPanelViewProps {
   user: AuthUser | null;
@@ -215,28 +220,40 @@ export function AdminPanelView({
       {/* Admin Tab Bar */}
       <div className="bg-white border-b border-light-outline-variant px-4 sm:px-6 sticky top-[65px] z-10">
         <div className="max-w-6xl mx-auto flex items-center gap-1 overflow-x-auto no-scrollbar py-2">
-          {[
-            { id: 'overview' as AdminTab, label: 'Profit & Overview', icon: TrendingUp },
-            { id: 'fees' as AdminTab, label: 'Fees & Commissions', icon: Sliders },
-            { id: 'users' as AdminTab, label: `Artists & Users (${data?.users.length ?? 0})`, icon: Users },
-            { id: 'catalog' as AdminTab, label: `Catalog (${data?.tracks.length ?? 0})`, icon: Disc3 },
-            { id: 'ledger' as AdminTab, label: 'Fapshi & Email Ledger', icon: Receipt },
-            { id: 'database' as AdminTab, label: 'Safe Database & Backups', icon: Database },
-          ].map(({ id, label, icon: Icon }) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setTab(id)}
-              className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-md font-label text-label-sm whitespace-nowrap transition-colors ${
-                tab === id
-                  ? 'bg-studio-black text-white'
-                  : 'text-light-on-surface-variant hover:bg-light-surface-container-low hover:text-light-on-surface'
-              }`}
-            >
-              <Icon className="w-4 h-4" />
-              <span>{label}</span>
-            </button>
-          ))}
+          {(() => {
+            const pendingRightsCount =
+              data?.tracks.filter((tr) => tr.ownershipStatus === 'pending').length ?? 0;
+            return [
+              { id: 'overview' as AdminTab, label: 'Profit & Overview', icon: TrendingUp },
+              {
+                id: 'rights' as AdminTab,
+                label:
+                  pendingRightsCount > 0
+                    ? `Rights & Authenticity (${pendingRightsCount} pending)`
+                    : 'Rights & Authenticity',
+                icon: ShieldCheck,
+              },
+              { id: 'fees' as AdminTab, label: 'Fees & Commissions', icon: Sliders },
+              { id: 'users' as AdminTab, label: `Artists & Users (${data?.users.length ?? 0})`, icon: Users },
+              { id: 'catalog' as AdminTab, label: `Catalog (${data?.tracks.length ?? 0})`, icon: Disc3 },
+              { id: 'ledger' as AdminTab, label: 'Fapshi & Email Ledger', icon: Receipt },
+              { id: 'database' as AdminTab, label: 'Safe Database & Backups', icon: Database },
+            ].map(({ id, label, icon: Icon }) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setTab(id)}
+                className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-md font-label text-label-sm whitespace-nowrap transition-colors ${
+                  tab === id
+                    ? 'bg-studio-black text-white'
+                    : 'text-light-on-surface-variant hover:bg-light-surface-container-low hover:text-light-on-surface'
+                }`}
+              >
+                <Icon className="w-4 h-4" />
+                <span>{label}</span>
+              </button>
+            ));
+          })()}
         </div>
       </div>
 
@@ -391,6 +408,195 @@ export function AdminPanelView({
                       </div>
                     </div>
                   </div>
+                </div>
+              </div>
+            )}
+
+            {/* RIGHTS & OWNERSHIP AUTHENTICITY REVIEW TAB */}
+            {tab === 'rights' && (
+              <div className="flex flex-col gap-4">
+                <div className="rounded-lg bg-studio-black text-white border border-studio-border p-5 flex flex-wrap items-center justify-between gap-4">
+                  <div>
+                    <span className="font-label text-label-sm text-studio-red">
+                      Copyright &amp; Master Ownership Verification Gate
+                    </span>
+                    <h2 className="font-headline text-headline-md mt-0.5">
+                      Song &amp; Beat Authenticity Queue
+                    </h2>
+                    <p className="font-body text-sm text-studio-muted mt-1">
+                      Only tracks marked <strong>Verified</strong> can be purchased or licensed on Lungobay. Duplicate SHA-256 audio masters are blocked automatically at upload.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-3 font-mono text-xs">
+                    <span className="rounded bg-amber-500/20 border border-amber-400/40 text-amber-300 px-3 py-1.5">
+                      Pending: {data.tracks.filter((x) => x.ownershipStatus === 'pending').length}
+                    </span>
+                    <span className="rounded bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 px-3 py-1.5">
+                      Verified: {data.tracks.filter((x) => (x.ownershipStatus || 'verified') === 'verified').length}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="rounded-lg bg-white border border-light-outline-variant divide-y divide-light-outline-variant">
+                  {[...data.tracks]
+                    .sort((a, b) => {
+                      const rank = (s?: string) => (s === 'pending' ? 0 : s === 'rejected' ? 1 : 2);
+                      return rank(a.ownershipStatus) - rank(b.ownershipStatus);
+                    })
+                    .map((tr) => {
+                      const st = tr.ownershipStatus || 'verified';
+                      return (
+                        <div
+                          key={tr.id}
+                          className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-light-surface-container-low/40"
+                        >
+                          <div className="flex flex-col gap-1.5 min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-title text-title-md text-light-on-surface">
+                                {tr.title}
+                              </span>
+                              <span className="font-mono text-[11px] uppercase px-2 py-0.5 rounded bg-light-surface-container-low text-light-on-surface-variant">
+                                {tr.kind} · {formatXAF(tr.price)}
+                              </span>
+                              {st === 'verified' ? (
+                                <span className="inline-flex items-center gap-1 rounded bg-emerald-50 border border-emerald-200 text-emerald-700 px-2 py-0.5 font-label text-xs">
+                                  <ShieldCheck className="w-3.5 h-3.5" />
+                                  <span>Verified Authentic</span>
+                                </span>
+                              ) : st === 'rejected' ? (
+                                <span className="inline-flex items-center gap-1 rounded bg-red-50 border border-red-200 text-studio-red px-2 py-0.5 font-label text-xs">
+                                  <AlertTriangle className="w-3.5 h-3.5" />
+                                  <span>Rejected</span>
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 rounded bg-amber-50 border border-amber-300 text-amber-800 px-2 py-0.5 font-label text-xs">
+                                  <Clock className="w-3.5 h-3.5" />
+                                  <span>Pending Verification (Sales Locked)</span>
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-light-on-surface-variant">
+                              <span>
+                                Artist: <strong className="text-light-on-surface">{tr.artist}</strong> ({tr.city})
+                              </span>
+                              <span>
+                                Rights Holder:{' '}
+                                <strong className="text-light-on-surface">
+                                  {tr.rightsHolderName || tr.artist}
+                                </strong>
+                              </span>
+                              <span>
+                                Proof Type:{' '}
+                                <strong className="text-light-on-surface">
+                                  {tr.proofType || 'sonacam_cert'}
+                                </strong>
+                              </span>
+                              {tr.isrcCode && (
+                                <span className="font-mono">ISRC: {tr.isrcCode}</span>
+                              )}
+                            </div>
+
+                            {tr.audioSha256 && (
+                              <p className="font-mono text-[11px] text-light-on-surface-variant flex items-center gap-1 truncate">
+                                <Fingerprint className="w-3.5 h-3.5 text-studio-red shrink-0" />
+                                <span className="truncate">SHA-256: {tr.audioSha256}</span>
+                              </p>
+                            )}
+
+                            {tr.rejectionReason && st === 'rejected' && (
+                              <p className="font-body text-xs text-studio-red">
+                                Reason: {tr.rejectionReason}
+                              </p>
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            {tr.proofDocumentUrl && (
+                              <a
+                                href={tr.proofDocumentUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 rounded border border-light-outline-variant bg-white px-3 py-1.5 font-label text-xs text-light-on-surface hover:border-studio-black"
+                              >
+                                <ExternalLink className="w-3.5 h-3.5" />
+                                <span>View Proof Doc</span>
+                              </a>
+                            )}
+
+                            {st !== 'verified' && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    const res = await api.reviewOwnership(tr.id, { status: 'verified' });
+                                    setData((prev) =>
+                                      prev
+                                        ? {
+                                            ...prev,
+                                            tracks: prev.tracks.map((item) =>
+                                              item.id === tr.id ? res.track : item
+                                            ),
+                                          }
+                                        : prev
+                                    );
+                                    await onPlatformMutated();
+                                    showNotice(
+                                      `Verified ownership for "${tr.title}" — commercial sales unlocked.`
+                                    );
+                                  } catch (err) {
+                                    showNotice(err instanceof ApiError ? err.message : 'Approval failed.');
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1 rounded bg-emerald-600 text-white px-3.5 py-1.5 font-label text-xs hover:bg-emerald-700 transition-colors"
+                              >
+                                <ShieldCheck className="w-3.5 h-3.5" />
+                                <span>Approve &amp; Unlock Sales</span>
+                              </button>
+                            )}
+
+                            {st !== 'rejected' && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const reason = window.prompt(
+                                    `Reason for rejecting ownership proof for "${tr.title}"?`,
+                                    'Insufficient copyright proof — please upload SONACAM certificate or DAW project stems.'
+                                  );
+                                  if (reason === null) return;
+                                  try {
+                                    const res = await api.reviewOwnership(tr.id, {
+                                      status: 'rejected',
+                                      reason,
+                                    });
+                                    setData((prev) =>
+                                      prev
+                                        ? {
+                                            ...prev,
+                                            tracks: prev.tracks.map((item) =>
+                                              item.id === tr.id ? res.track : item
+                                            ),
+                                          }
+                                        : prev
+                                    );
+                                    await onPlatformMutated();
+                                    showNotice(
+                                      `Rejected ownership proof for "${tr.title}" — sales remain locked.`
+                                    );
+                                  } catch (err) {
+                                    showNotice(err instanceof ApiError ? err.message : 'Rejection failed.');
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1 rounded border border-red-200 bg-red-50 text-studio-red px-3 py-1.5 font-label text-xs hover:bg-studio-red hover:text-white transition-colors"
+                              >
+                                <AlertTriangle className="w-3.5 h-3.5" />
+                                <span>Reject</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
                 </div>
               </div>
             )}

@@ -1,5 +1,7 @@
 import { Track } from '../types';
 
+export type RepeatMode = 'off' | 'all' | 'one';
+
 export interface AudioPlaybackSnapshot {
   trackId: string | null;
   isPlaying: boolean;
@@ -8,28 +10,39 @@ export interface AudioPlaybackSnapshot {
   duration: number;
   volume: number;
   muted: boolean;
+  repeatMode: RepeatMode;
   error: string | null;
 }
 
 type PlaybackListener = (snap: AudioPlaybackSnapshot) => void;
+type EndedListener = () => void;
+
+interface MediaSessionHandlers {
+  onPlay?: () => void;
+  onPause?: () => void;
+  onPrev?: () => void;
+  onNext?: () => void;
+  onSeekTo?: (sec: number) => void;
+}
 
 /**
- * Lungobay HD Audio Engine:
+ * Lungobay HD Audio Engine (Spotify / Apple Music-grade Web Audio Player):
  * - Plays real same-origin HD audio directly from `/api/tracks/:id/stream-audio`
- *   (creator-uploaded HD MP3/WAV/FLAC stored in SQLite, official high-quality song previews,
- *   or 44.1kHz 16-bit Stereo HD Studio WAV productions).
- * - Starts playback SYNCHRONOUSLY inside the user's click gesture so browsers NEVER block audio
- *   due to autoplay policies or CORS restrictions.
- * - Supports full HTTP 206 Range seeking, smooth volume control, and live playback state sync.
+ *   with HTTP 206 Partial Content Range seeking.
+ * - Starts playback SYNCHRONOUSLY inside the user's click gesture so browsers NEVER block audio.
+ * - Supports Repeat modes (off / all / one), automatic track-ended advancement for queues & playlists,
+ *   and Browser Media Session API lockscreen / headset / OS media controls.
  */
 class LungobayHdAudioEngine {
   private audioEl: HTMLAudioElement | null = null;
   private listeners = new Set<PlaybackListener>();
+  private endedListeners = new Set<EndedListener>();
   private currentTrack: Track | null = null;
   private isPlaying = false;
   private isBuffering = false;
   private volume = 0.85;
   private muted = false;
+  private repeatMode: RepeatMode = 'all';
   private error: string | null = null;
   private playToken = 0;
 
@@ -38,13 +51,14 @@ class LungobayHdAudioEngine {
     if (!this.audioEl) {
       const el = new Audio();
       el.preload = 'auto';
-      el.loop = true;
+      el.loop = this.repeatMode === 'one';
       el.volume = this.muted ? 0 : this.volume;
 
       el.addEventListener('playing', () => {
         this.isPlaying = true;
         this.isBuffering = false;
         this.error = null;
+        this.syncMediaSessionPlaybackState();
         this.emit();
       });
 
@@ -61,7 +75,18 @@ class LungobayHdAudioEngine {
       el.addEventListener('pause', () => {
         this.isPlaying = false;
         this.isBuffering = false;
+        this.syncMediaSessionPlaybackState();
         this.emit();
+      });
+
+      el.addEventListener('ended', () => {
+        if (this.repeatMode === 'one') return;
+        this.isPlaying = false;
+        this.isBuffering = false;
+        this.emit();
+        for (const cb of this.endedListeners) {
+          cb();
+        }
       });
 
       el.addEventListener('timeupdate', () => {
@@ -84,11 +109,74 @@ class LungobayHdAudioEngine {
     return this.audioEl;
   }
 
+  private syncMediaSessionMetadata(track: Track): void {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+    try {
+      const rawCover = track.cover || '/icons/icon-512.png';
+      const coverUrl = rawCover.startsWith('http')
+        ? rawCover
+        : `${window.location.origin}${rawCover.startsWith('/') ? '' : '/'}${rawCover}`;
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: track.title,
+        artist: track.artist,
+        album: `Lungobay · ${track.city} (${track.genreLabel})`,
+        artwork: [
+          { src: coverUrl, sizes: '512x512', type: 'image/jpeg' },
+          { src: coverUrl, sizes: '256x256', type: 'image/jpeg' },
+        ],
+      });
+    } catch {
+      // MediaMetadata unsupported in some embedded webviews
+    }
+  }
+
+  private syncMediaSessionPlaybackState(): void {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+    try {
+      navigator.mediaSession.playbackState = this.isPlaying ? 'playing' : 'paused';
+    } catch {
+      // ignore
+    }
+  }
+
+  public setMediaSessionHandlers(handlers: MediaSessionHandlers): void {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+    const ms = navigator.mediaSession;
+    const safeSet = (action: MediaSessionAction, fn: MediaSessionActionHandler | null) => {
+      try {
+        ms.setActionHandler(action, fn);
+      } catch {
+        // ignore unsupported action
+      }
+    };
+    safeSet('play', handlers.onPlay ? () => handlers.onPlay?.() : null);
+    safeSet('pause', handlers.onPause ? () => handlers.onPause?.() : null);
+    safeSet('previoustrack', handlers.onPrev ? () => handlers.onPrev?.() : null);
+    safeSet('nexttrack', handlers.onNext ? () => handlers.onNext?.() : null);
+    safeSet(
+      'seekto',
+      handlers.onSeekTo
+        ? (details) => {
+            if (typeof details.seekTime === 'number') {
+              handlers.onSeekTo?.(details.seekTime);
+            }
+          }
+        : null
+    );
+  }
+
   public subscribe(listener: PlaybackListener): () => void {
     this.listeners.add(listener);
     listener(this.getSnapshot());
     return () => {
       this.listeners.delete(listener);
+    };
+  }
+
+  public onEnded(listener: EndedListener): () => void {
+    this.endedListeners.add(listener);
+    return () => {
+      this.endedListeners.delete(listener);
     };
   }
 
@@ -107,6 +195,7 @@ class LungobayHdAudioEngine {
       duration: rawDuration,
       volume: this.volume,
       muted: this.muted,
+      repeatMode: this.repeatMode,
       error: this.error,
     };
   }
@@ -116,6 +205,14 @@ class LungobayHdAudioEngine {
     for (const fn of this.listeners) {
       fn(snap);
     }
+  }
+
+  public setRepeatMode(mode: RepeatMode): void {
+    this.repeatMode = mode;
+    if (this.audioEl) {
+      this.audioEl.loop = mode === 'one';
+    }
+    this.emit();
   }
 
   public setMuted(muted: boolean): void {
@@ -166,6 +263,7 @@ class LungobayHdAudioEngine {
     this.isBuffering = !isSameTrack;
     el.muted = this.muted;
     el.volume = this.muted ? 0 : this.volume;
+    el.loop = this.repeatMode === 'one';
 
     if (!isSameTrack) {
       el.pause();
@@ -174,6 +272,7 @@ class LungobayHdAudioEngine {
       el.load();
     }
 
+    this.syncMediaSessionMetadata(track);
     this.emit();
 
     const playPromise = el.play();
@@ -198,6 +297,7 @@ class LungobayHdAudioEngine {
     if (this.audioEl) {
       this.audioEl.pause();
     }
+    this.syncMediaSessionPlaybackState();
     this.emit();
   }
 }

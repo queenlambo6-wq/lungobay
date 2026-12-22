@@ -19,6 +19,7 @@ import {
   DbTrackRow,
   DbTransactionRow,
   DbUserRow,
+  findTrackByAudioSha256,
   getDatabaseStats,
   getFeaturedEp,
   getMediaBlob,
@@ -72,20 +73,25 @@ const UPLOADS_ROOT = process.env.VERCEL
   : path.resolve(process.cwd(), 'uploads');
 const AUDIO_UPLOAD_DIR = path.join(UPLOADS_ROOT, 'audio');
 const COVER_UPLOAD_DIR = path.join(UPLOADS_ROOT, 'covers');
+const PROOF_UPLOAD_DIR = path.join(UPLOADS_ROOT, 'proofs');
 fs.mkdirSync(AUDIO_UPLOAD_DIR, { recursive: true });
 fs.mkdirSync(COVER_UPLOAD_DIR, { recursive: true });
+fs.mkdirSync(PROOF_UPLOAD_DIR, { recursive: true });
 
 const SESSION_COOKIE = 'lungobay_session';
 const BUYER_COOKIE = 'lungobay_buyer';
 
 const uploadStorage = multer.diskStorage({
   destination: (_req, file, cb) => {
-    cb(null, file.fieldname === 'cover' ? COVER_UPLOAD_DIR : AUDIO_UPLOAD_DIR);
+    if (file.fieldname === 'cover') cb(null, COVER_UPLOAD_DIR);
+    else if (file.fieldname === 'proof') cb(null, PROOF_UPLOAD_DIR);
+    else cb(null, AUDIO_UPLOAD_DIR);
   },
   filename: (_req, file, cb) => {
     const ext =
       path.extname(file.originalname || '').toLowerCase().replace(/[^.a-z0-9]/g, '') || '.bin';
-    const safePrefix = file.fieldname === 'cover' ? 'cover' : 'audio';
+    const safePrefix =
+      file.fieldname === 'cover' ? 'cover' : file.fieldname === 'proof' ? 'proof' : 'audio';
     cb(null, `${safePrefix}_${Date.now()}_${crypto.randomBytes(6).toString('hex')}${ext}`);
   },
 });
@@ -111,6 +117,18 @@ const uploadMiddleware = multer({
         /\.(jpg|jpeg|png|webp)$/i.test(file.originalname || '');
       if (!ok) {
         cb(new Error('Cover art must be JPG, PNG, or WEBP.'));
+        return;
+      }
+      cb(null, true);
+      return;
+    }
+    if (file.fieldname === 'proof') {
+      const ok =
+        file.mimetype === 'application/pdf' ||
+        file.mimetype.startsWith('image/') ||
+        /\.(pdf|jpg|jpeg|png|webp)$/i.test(file.originalname || '');
+      if (!ok) {
+        cb(new Error('Ownership proof must be PDF, JPG, PNG, or WEBP.'));
         return;
       }
       cb(null, true);
@@ -570,6 +588,13 @@ function resolvePurchaseItem(
     throw new FapshiError('Requested track or beat was not found.', 404, 'ITEM_NOT_FOUND');
   }
   const track = mapTrackRow(row);
+  if (track.ownershipStatus !== 'verified') {
+    throw new FapshiError(
+      `"${track.title}" is awaiting Ownership Authenticity Verification before it can be sold on Lungobay.`,
+      403,
+      'OWNERSHIP_NOT_VERIFIED'
+    );
+  }
 
   if (track.kind === 'beat' || params.itemType === 'beat') {
     const tier: BeatLicenseTier = params.licenseTier || 'lease';
@@ -674,6 +699,17 @@ export function createApiApp() {
     const featuredEp = getFeaturedEp();
     const purchasedTrackIds = getOwnedTrackIds(authed.currentUser?.id ?? null, authed.buyerToken);
     const purchases = getUserPurchases(authed.currentUser?.id ?? null, authed.buyerToken);
+    const likedRows = authed.currentUser
+      ? queryAll<{ track_id: string }>(
+          'SELECT DISTINCT track_id FROM user_likes WHERE user_id = ? OR buyer_token = ?',
+          authed.currentUser.id,
+          authed.buyerToken
+        )
+      : queryAll<{ track_id: string }>(
+          'SELECT DISTINCT track_id FROM user_likes WHERE buyer_token = ?',
+          authed.buyerToken
+        );
+    const likedTrackIds = likedRows.map((r) => r.track_id);
 
     let payouts = [] as ReturnType<typeof mapPayoutRow>[];
     if (authed.currentUser) {
@@ -690,6 +726,7 @@ export function createApiApp() {
       featuredEp,
       artists: artistRows.map(mapArtistRow),
       purchasedTrackIds,
+      likedTrackIds,
       purchases,
       payouts,
       feeConfig: getPlatformFeeConfig(),
@@ -711,6 +748,38 @@ export function createApiApp() {
     db.prepare('UPDATE tracks SET streams = streams + 1 WHERE id = ?').run(trackId);
     db.prepare('UPDATE users SET monthly_streams = monthly_streams + 1 WHERE id = ?').run(track.artist_id);
     res.json({ ok: true, streams: track.streams + 1 });
+  });
+
+  // Toggle Liked Song (Spotify / Apple Music heart persistence)
+  app.post('/api/tracks/:id/like', (req, res) => {
+    const authed = asAuthed(req);
+    const trackId = req.params.id;
+    const existing = queryOne<{ id: string }>(
+      'SELECT id FROM user_likes WHERE buyer_token = ? AND track_id = ?',
+      authed.buyerToken,
+      trackId
+    );
+    let liked = false;
+    if (existing) {
+      db.prepare('DELETE FROM user_likes WHERE id = ?').run(existing.id);
+      liked = false;
+    } else {
+      db.prepare(
+        'INSERT OR IGNORE INTO user_likes (id, user_id, buyer_token, track_id) VALUES (?, ?, ?, ?)'
+      ).run(`lik_${crypto.randomUUID().slice(0, 12)}`, authed.currentUser?.id ?? null, authed.buyerToken, trackId);
+      liked = true;
+    }
+    const likedRows = authed.currentUser
+      ? queryAll<{ track_id: string }>(
+          'SELECT DISTINCT track_id FROM user_likes WHERE user_id = ? OR buyer_token = ?',
+          authed.currentUser.id,
+          authed.buyerToken
+        )
+      : queryAll<{ track_id: string }>(
+          'SELECT DISTINCT track_id FROM user_likes WHERE buyer_token = ?',
+          authed.buyerToken
+        );
+    res.json({ liked, likedTrackIds: likedRows.map((r) => r.track_id) });
   });
 
   // Real Same-Origin HD Audio Stream (HTTP 206 Range streaming for instant playback & seeking)
@@ -1457,6 +1526,7 @@ export function createApiApp() {
       uploadMiddleware.fields([
         { name: 'audio', maxCount: 1 },
         { name: 'cover', maxCount: 1 },
+        { name: 'proof', maxCount: 1 },
       ])(req, res, (err) => {
         if (err) {
           res.status(400).json({ error: err instanceof Error ? err.message : 'Upload failed.' });
@@ -1487,6 +1557,7 @@ export function createApiApp() {
       const files = (req.files || {}) as Record<string, Express.Multer.File[]>;
       const audioFile = files.audio?.[0];
       const coverFile = files.cover?.[0];
+      const proofFile = files.proof?.[0];
 
       const kind = req.body.kind === 'beat' ? 'beat' : 'song';
       const title = String(req.body.title || '').trim();
@@ -1494,6 +1565,33 @@ export function createApiApp() {
         res.status(400).json({ error: 'Enter a title before publishing.' });
         return;
       }
+
+      // Ownership & Copyright Authenticity validation
+      const rightsHolderName = String(req.body.rightsHolderName || user.name || '').trim();
+      const attestation = String(req.body.attestation || '').toLowerCase() === 'true';
+      if (!attestation && user.is_admin !== 1) {
+        res.status(400).json({
+          error:
+            'You must confirm the Copyright & Master Ownership Attestation before submitting a release for sale.',
+        });
+        return;
+      }
+      if (rightsHolderName.length < 2) {
+        res.status(400).json({ error: 'Enter the legal rights holder / master owner name.' });
+        return;
+      }
+
+      const validProofTypes = [
+        'sonacam_cert',
+        'isrc_distributor',
+        'daw_stems_proof',
+        'split_sheet',
+        'id_declaration',
+      ];
+      const proofType = validProofTypes.includes(req.body.proofType)
+        ? String(req.body.proofType)
+        : 'sonacam_cert';
+      const isrcCode = String(req.body.isrcCode || '').trim() || null;
 
       const validGenres: Genre[] = ['afropop', 'makossa', 'bikutsi', 'mbole', 'hiphop'];
       const genre: Genre = validGenres.includes(req.body.genre) ? req.body.genre : 'afropop';
@@ -1535,30 +1633,57 @@ export function createApiApp() {
 
       const id = `trk_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
       let audioBlobId: string | null = null;
+      let audioSha256: string | null = null;
       let coverBlobId: string | null = null;
+      let proofBlobId: string | null = null;
 
-      // Persist uploaded audio & cover safely inside SQLite media_blobs (up to 25 MB) + disk!
+      // Persist uploaded audio & check SHA-256 fingerprint against existing catalog to block stolen re-uploads!
       if (audioFile && fs.existsSync(audioFile.path)) {
         const audioBuf = fs.readFileSync(audioFile.path);
+        const fingerprint = crypto.createHash('sha256').update(audioBuf).digest('hex');
+        const duplicate = findTrackByAudioSha256(fingerprint);
+        if (duplicate && duplicate.artist_id !== user.id) {
+          res.status(409).json({
+            error: `Copyright Fingerprint Match: This master audio file is already registered on Lungobay by ${duplicate.artist} ("${duplicate.title}"). Upload blocked to protect original ownership.`,
+            code: 'COPYRIGHT_DUPLICATE',
+          });
+          return;
+        }
+        audioSha256 = fingerprint;
         if (audioBuf.length <= 25 * 1024 * 1024) {
-          audioBlobId = saveMediaBlob({
+          const saved = saveMediaBlob({
             kind: 'audio',
             filename: audioFile.originalname || audioFile.filename,
             mimeType: audioFile.mimetype || 'audio/mpeg',
             buffer: audioBuf,
           });
+          audioBlobId = saved.id;
         }
       }
 
       if (coverFile && fs.existsSync(coverFile.path)) {
         const coverBuf = fs.readFileSync(coverFile.path);
         if (coverBuf.length <= 10 * 1024 * 1024) {
-          coverBlobId = saveMediaBlob({
+          const saved = saveMediaBlob({
             kind: 'cover',
             filename: coverFile.originalname || coverFile.filename,
             mimeType: coverFile.mimetype || 'image/jpeg',
             buffer: coverBuf,
           });
+          coverBlobId = saved.id;
+        }
+      }
+
+      if (proofFile && fs.existsSync(proofFile.path)) {
+        const proofBuf = fs.readFileSync(proofFile.path);
+        if (proofBuf.length <= 15 * 1024 * 1024) {
+          const saved = saveMediaBlob({
+            kind: 'proof',
+            filename: proofFile.originalname || proofFile.filename,
+            mimeType: proofFile.mimetype || 'application/pdf',
+            buffer: proofBuf,
+          });
+          proofBlobId = saved.id;
         }
       }
 
@@ -1574,6 +1699,14 @@ export function createApiApp() {
           : kind === 'beat'
             ? '/src/assets/images/cover_yaounde_nights_1797962676729.jpg'
             : '/src/assets/images/cover_wouri_echoes_1797962676473.jpg';
+      const proofDocumentUrl = proofBlobId
+        ? `/api/media/${proofBlobId}`
+        : proofFile
+          ? `/uploads/proofs/${proofFile.filename}`
+          : null;
+
+      // New artist uploads require Admin Ownership Authenticity Verification before sales unlock
+      const initialOwnershipStatus = user.is_admin === 1 ? 'verified' : 'pending';
 
       if (user.role === 'listener') {
         db.prepare("UPDATE users SET role = 'artist_producer' WHERE id = ?").run(user.id);
@@ -1583,8 +1716,10 @@ export function createApiApp() {
         INSERT INTO tracks (
           id, kind, title, artist, artist_id, city, genre, genre_label,
           cover, audio_url, audio_blob_id, cover_blob_id, duration, duration_sec,
-          price, beat_prices, musical_key, featured_in_fresh, bpm, key_freq, mood
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 220, ?)
+          price, beat_prices, musical_key, featured_in_fresh, bpm, key_freq, mood,
+          ownership_status, isrc_code, rights_holder_name, proof_type, proof_blob_id,
+          proof_document_url, audio_sha256, verified_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 220, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         id,
         kind,
@@ -1604,13 +1739,88 @@ export function createApiApp() {
         beatPricesJson,
         musicalKey,
         bpm,
-        genre
+        genre,
+        initialOwnershipStatus,
+        isrcCode,
+        rightsHolderName,
+        proofType,
+        proofBlobId,
+        proofDocumentUrl,
+        audioSha256,
+        initialOwnershipStatus === 'verified' ? new Date().toISOString() : null
       );
 
       db.prepare('UPDATE users SET releases_count = releases_count + 1 WHERE id = ?').run(user.id);
 
       const created = queryOne<DbTrackRow>('SELECT * FROM tracks WHERE id = ?', id)!;
       res.status(201).json({ track: mapTrackRow(created) });
+    }
+  );
+
+  // Submit or resubmit Ownership Authenticity Proof for an existing release
+  app.post(
+    '/api/studio/tracks/:id/ownership-proof',
+    (req, res, next) => {
+      const authed = asAuthed(req);
+      if (!authed.currentUser) {
+        res.status(401).json({ error: 'Please sign in first.' });
+        return;
+      }
+      uploadMiddleware.single('proof')(req, res, (err) => {
+        if (err) {
+          res.status(400).json({ error: err instanceof Error ? err.message : 'Proof upload failed.' });
+          return;
+        }
+        next();
+      });
+    },
+    (req, res) => {
+      const authed = asAuthed(req);
+      const track = queryOne<DbTrackRow>('SELECT * FROM tracks WHERE id = ?', req.params.id);
+      if (!track) {
+        res.status(404).json({ error: 'Track not found.' });
+        return;
+      }
+      if (track.artist_id !== authed.currentUser!.id && authed.currentUser!.is_admin !== 1) {
+        res.status(403).json({ error: 'Unauthorized.' });
+        return;
+      }
+
+      const rightsHolderName = String(req.body?.rightsHolderName || track.rights_holder_name || authed.currentUser!.name).trim();
+      const isrcCode = String(req.body?.isrcCode || track.isrc_code || '').trim() || null;
+      const proofType = String(req.body?.proofType || track.proof_type || 'sonacam_cert');
+
+      let proofBlobId = track.proof_blob_id;
+      let proofDocumentUrl = track.proof_document_url;
+      if (req.file && fs.existsSync(req.file.path)) {
+        const buf = fs.readFileSync(req.file.path);
+        const saved = saveMediaBlob({
+          kind: 'proof',
+          filename: req.file.originalname || req.file.filename,
+          mimeType: req.file.mimetype || 'application/pdf',
+          buffer: buf,
+        });
+        proofBlobId = saved.id;
+        proofDocumentUrl = `/api/media/${saved.id}`;
+      }
+
+      db.prepare(`
+        UPDATE tracks
+        SET ownership_status = 'pending',
+            rights_holder_name = ?,
+            isrc_code = ?,
+            proof_type = ?,
+            proof_blob_id = ?,
+            proof_document_url = ?,
+            rejection_reason = NULL
+        WHERE id = ?
+      `).run(rightsHolderName, isrcCode, proofType, proofBlobId, proofDocumentUrl, track.id);
+
+      const updated = queryOne<DbTrackRow>('SELECT * FROM tracks WHERE id = ?', track.id)!;
+      res.json({
+        track: mapTrackRow(updated),
+        message: 'Ownership proof submitted for Admin verification.',
+      });
     }
   );
 
@@ -1649,7 +1859,17 @@ export function createApiApp() {
       }
 
       const buf = fs.readFileSync(audioFile.path);
-      const blobId =
+      const fingerprint = crypto.createHash('sha256').update(buf).digest('hex');
+      const duplicate = findTrackByAudioSha256(fingerprint, track.id);
+      if (duplicate && duplicate.artist_id !== authed.currentUser!.id && authed.currentUser!.is_admin !== 1) {
+        res.status(409).json({
+          error: `Copyright Fingerprint Match: Audio already registered by ${duplicate.artist} ("${duplicate.title}").`,
+          code: 'COPYRIGHT_DUPLICATE',
+        });
+        return;
+      }
+
+      const savedBlob =
         buf.length <= 25 * 1024 * 1024
           ? saveMediaBlob({
               kind: 'audio',
@@ -1658,14 +1878,16 @@ export function createApiApp() {
               buffer: buf,
             })
           : null;
+      const blobId = savedBlob?.id ?? null;
 
       const audioUrl = blobId
         ? `/api/tracks/${track.id}/stream-audio`
         : `/uploads/audio/${audioFile.filename}`;
 
-      db.prepare('UPDATE tracks SET audio_url = ?, audio_blob_id = ? WHERE id = ?').run(
+      db.prepare('UPDATE tracks SET audio_url = ?, audio_blob_id = ?, audio_sha256 = ? WHERE id = ?').run(
         audioUrl,
         blobId,
+        fingerprint,
         track.id
       );
       hdAudioCache.delete(track.id);
@@ -2101,6 +2323,37 @@ export function createApiApp() {
     }
     db.prepare('DELETE FROM tracks WHERE id = ?').run(track.id);
     res.json({ ok: true, deletedId: track.id });
+  });
+
+  // Admin Ownership Authenticity Review (Approve to unlock sales, or Reject with reason)
+  app.patch('/api/admin/tracks/:id/ownership', requireAdmin, (req, res) => {
+    const track = queryOne<DbTrackRow>('SELECT * FROM tracks WHERE id = ?', req.params.id);
+    if (!track) {
+      res.status(404).json({ error: 'Track not found.' });
+      return;
+    }
+    const status = req.body?.status;
+    if (status !== 'verified' && status !== 'rejected' && status !== 'pending') {
+      res.status(400).json({ error: 'Status must be verified, rejected, or pending.' });
+      return;
+    }
+    const reason = status === 'rejected' ? String(req.body?.reason || 'Insufficient ownership proof.').trim() : null;
+    const isrc =
+      typeof req.body?.isrcCode === 'string' && req.body.isrcCode.trim()
+        ? req.body.isrcCode.trim()
+        : track.isrc_code;
+
+    db.prepare(`
+      UPDATE tracks
+      SET ownership_status = ?,
+          isrc_code = ?,
+          rejection_reason = ?,
+          verified_at = CASE WHEN ? = 'verified' THEN datetime('now') ELSE verified_at END
+      WHERE id = ?
+    `).run(status, isrc, reason, status, track.id);
+
+    const updated = queryOne<DbTrackRow>('SELECT * FROM tracks WHERE id = ?', track.id)!;
+    res.json({ track: mapTrackRow(updated) });
   });
 
   // Admin Database Health, Hot Backups & Full SQLite Export
