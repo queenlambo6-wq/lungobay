@@ -92,10 +92,14 @@ export default function App() {
   const [selectedGenre, setSelectedGenre] = useState<'all' | Genre>('all');
   const [showAllReleases, setShowAllReleases] = useState(false);
 
-  // Player controls
+  // Player controls (synced live with real HTML5 HD audio element)
   const [currentTrackId, setCurrentTrackId] = useState<string>(INITIAL_TRACKS[0].id);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
+  const [isBuffering, setIsBuffering] = useState<boolean>(false);
+  const [audioError, setAudioError] = useState<string | null>(null);
   const [progressSec, setProgressSec] = useState<number>(0);
+  const [audioDurationSec, setAudioDurationSec] = useState<number>(INITIAL_TRACKS[0].durationSec);
+  const [volume, setVolume] = useState<number>(0.85);
   const [isMuted, setIsMuted] = useState<boolean>(false);
   const recordedStreamIds = useRef<Set<string>>(new Set());
 
@@ -202,33 +206,21 @@ export default function App() {
 
   const beats = useMemo(() => tracks.filter((t) => t.kind === 'beat'), [tracks]);
 
-  // Sync playback timer
+  // Subscribe to real HD HTML5 audio engine state
   useEffect(() => {
-    if (!isPlaying) {
+    const unsubscribe = audioEngine.subscribe((snap) => {
+      setIsPlaying(snap.isPlaying);
+      setIsBuffering(snap.isBuffering);
+      setAudioError(snap.error);
+      setProgressSec(snap.currentTime);
+      if (snap.duration > 0) setAudioDurationSec(snap.duration);
+      setVolume(snap.volume);
+      setIsMuted(snap.muted);
+    });
+    return () => {
+      unsubscribe();
       audioEngine.stop();
-      return;
-    }
-    const timer = window.setInterval(() => {
-      setProgressSec((prev) => {
-        if (prev + 1 >= currentTrack.durationSec) {
-          const idx = tracks.findIndex((t) => t.id === currentTrack.id);
-          const next = tracks[(idx + 1) % tracks.length];
-          setCurrentTrackId(next.id);
-          audioEngine.start(next);
-          return 0;
-        }
-        return prev + 1;
-      });
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [isPlaying, currentTrack, tracks]);
-
-  useEffect(() => {
-    audioEngine.setMuted(isMuted);
-  }, [isMuted]);
-
-  useEffect(() => {
-    return () => audioEngine.stop();
+    };
   }, []);
 
   const recordStreamOnce = useCallback((track: Track) => {
@@ -246,38 +238,36 @@ export default function App() {
 
   const handlePlayTrack = useCallback(
     (track: Track) => {
-      if (track.id === currentTrackId && isPlaying) {
-        setIsPlaying(false);
+      if (track.id === currentTrackId && (isPlaying || isBuffering)) {
         audioEngine.stop();
         return;
       }
       if (track.id !== currentTrackId) {
         setCurrentTrackId(track.id);
         setProgressSec(0);
+        setAudioDurationSec(track.durationSec);
       }
-      setIsPlaying(true);
       audioEngine.start(track);
       recordStreamOnce(track);
     },
-    [currentTrackId, isPlaying, recordStreamOnce]
+    [currentTrackId, isPlaying, isBuffering, recordStreamOnce]
   );
 
   const handleTogglePlay = useCallback(() => {
-    if (isPlaying) {
-      setIsPlaying(false);
+    if (isPlaying || isBuffering) {
       audioEngine.stop();
     } else {
-      setIsPlaying(true);
       audioEngine.start(currentTrack);
       recordStreamOnce(currentTrack);
     }
-  }, [isPlaying, currentTrack, recordStreamOnce]);
+  }, [isPlaying, isBuffering, currentTrack, recordStreamOnce]);
 
   const handlePrev = useCallback(() => {
     const idx = tracks.findIndex((t) => t.id === currentTrackId);
     const prev = tracks[(idx - 1 + tracks.length) % tracks.length];
     setCurrentTrackId(prev.id);
     setProgressSec(0);
+    setAudioDurationSec(prev.durationSec);
     if (isPlaying) {
       audioEngine.start(prev);
       recordStreamOnce(prev);
@@ -289,6 +279,7 @@ export default function App() {
     const next = tracks[(idx + 1) % tracks.length];
     setCurrentTrackId(next.id);
     setProgressSec(0);
+    setAudioDurationSec(next.durationSec);
     if (isPlaying) {
       audioEngine.start(next);
       recordStreamOnce(next);
@@ -757,21 +748,23 @@ export default function App() {
         />
       </div>
 
-      {/* Sticky Bottom Audio Player Dock */}
+      {/* Sticky Bottom HD Audio Player Dock */}
       <PlayerDock
         track={currentTrack}
         isPlaying={isPlaying}
+        isBuffering={isBuffering}
+        audioError={audioError}
         progressSec={progressSec}
+        durationSec={audioDurationSec}
+        volume={volume}
         isMuted={isMuted}
         isOwned={purchasedTrackIds.has(currentTrack.id)}
         onTogglePlay={handleTogglePlay}
         onPrev={handlePrev}
         onNext={handleNext}
-        onSeek={(sec) => {
-          setProgressSec(sec);
-          audioEngine.seek(sec);
-        }}
-        onToggleMute={() => setIsMuted((m) => !m)}
+        onSeek={(sec) => audioEngine.seek(sec)}
+        onVolumeChange={(v) => audioEngine.setVolume(v)}
+        onToggleMute={() => audioEngine.setMuted(!isMuted)}
         onBuy={(track) => setBuyModalTrack(track)}
         onDownload={downloadTrackWav}
       />

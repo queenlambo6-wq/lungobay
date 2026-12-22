@@ -1,302 +1,211 @@
 import { Track } from '../types';
 
+export interface AudioPlaybackSnapshot {
+  trackId: string | null;
+  isPlaying: boolean;
+  isBuffering: boolean;
+  currentTime: number;
+  duration: number;
+  volume: number;
+  muted: boolean;
+  error: string | null;
+}
+
+type PlaybackListener = (snap: AudioPlaybackSnapshot) => void;
+
 /**
- * Hybrid Cameroon Audio Engine:
- * 1. Plays real creator-uploaded audio files (`track.audioUrl`) directly from the Lungobay server.
- * 2. Fetches official 30-second previews for seeded Cameroonian songs via iTunes Search API.
- * 3. Seamlessly falls back to a genre-authentic Web Audio Cameroonian groove synthesizer
- *    (Makossa bassline, 6/8 Bikutsi balafon, Mbole street percussion, Afropop chords).
+ * Lungobay HD Audio Engine:
+ * - Plays real same-origin HD audio directly from `/api/tracks/:id/stream-audio`
+ *   (creator-uploaded HD MP3/WAV/FLAC stored in SQLite, official high-quality song previews,
+ *   or 44.1kHz 16-bit Stereo HD Studio WAV productions).
+ * - Starts playback SYNCHRONOUSLY inside the user's click gesture so browsers NEVER block audio
+ *   due to autoplay policies or CORS restrictions.
+ * - Supports full HTTP 206 Range seeking, smooth volume control, and live playback state sync.
  */
-class LungobayAudioEngine {
-  private ctx: AudioContext | null = null;
-  private masterGain: GainNode | null = null;
-  private timerId: number | null = null;
-  private step = 0;
-  private muted = false;
-  private currentTrack: Track | null = null;
+class LungobayHdAudioEngine {
   private audioEl: HTMLAudioElement | null = null;
-  private previewCache = new Map<string, string | null>();
+  private listeners = new Set<PlaybackListener>();
+  private currentTrack: Track | null = null;
+  private isPlaying = false;
+  private isBuffering = false;
+  private volume = 0.85;
+  private muted = false;
+  private error: string | null = null;
   private playToken = 0;
 
   private ensureAudioEl(): HTMLAudioElement | null {
     if (typeof window === 'undefined') return null;
     if (!this.audioEl) {
-      this.audioEl = new Audio();
-      this.audioEl.crossOrigin = 'anonymous';
-      this.audioEl.loop = true;
-      this.audioEl.volume = this.muted ? 0 : 0.8;
+      const el = new Audio();
+      el.preload = 'auto';
+      el.loop = true;
+      el.volume = this.muted ? 0 : this.volume;
+
+      el.addEventListener('playing', () => {
+        this.isPlaying = true;
+        this.isBuffering = false;
+        this.error = null;
+        this.emit();
+      });
+
+      el.addEventListener('waiting', () => {
+        this.isBuffering = true;
+        this.emit();
+      });
+
+      el.addEventListener('canplay', () => {
+        this.isBuffering = false;
+        this.emit();
+      });
+
+      el.addEventListener('pause', () => {
+        this.isPlaying = false;
+        this.isBuffering = false;
+        this.emit();
+      });
+
+      el.addEventListener('timeupdate', () => {
+        this.emit();
+      });
+
+      el.addEventListener('loadedmetadata', () => {
+        this.emit();
+      });
+
+      el.addEventListener('error', () => {
+        this.isPlaying = false;
+        this.isBuffering = false;
+        this.error = 'Could not load HD audio stream. Click play to retry.';
+        this.emit();
+      });
+
+      this.audioEl = el;
     }
     return this.audioEl;
   }
 
-  private ensureContext(): AudioContext | null {
-    if (typeof window === 'undefined') return null;
-    if (!this.ctx) {
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      if (!AudioCtx) return null;
-      this.ctx = new AudioCtx();
-      this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.value = this.muted ? 0 : 0.24;
-      this.masterGain.connect(this.ctx.destination);
-    }
-    if (this.ctx.state === 'suspended') {
-      this.ctx.resume().catch(() => {});
-    }
-    return this.ctx;
+  public subscribe(listener: PlaybackListener): () => void {
+    this.listeners.add(listener);
+    listener(this.getSnapshot());
+    return () => {
+      this.listeners.delete(listener);
+    };
   }
 
-  public setMuted(muted: boolean) {
+  public getSnapshot(): AudioPlaybackSnapshot {
+    const el = this.audioEl;
+    const rawDuration =
+      el && Number.isFinite(el.duration) && el.duration > 0
+        ? el.duration
+        : this.currentTrack?.durationSec || 20;
+    const rawTime = el && Number.isFinite(el.currentTime) ? el.currentTime : 0;
+    return {
+      trackId: this.currentTrack?.id || null,
+      isPlaying: this.isPlaying,
+      isBuffering: this.isBuffering,
+      currentTime: rawTime,
+      duration: rawDuration,
+      volume: this.volume,
+      muted: this.muted,
+      error: this.error,
+    };
+  }
+
+  private emit(): void {
+    const snap = this.getSnapshot();
+    for (const fn of this.listeners) {
+      fn(snap);
+    }
+  }
+
+  public setMuted(muted: boolean): void {
     this.muted = muted;
     if (this.audioEl) {
-      this.audioEl.volume = muted ? 0 : 0.8;
+      this.audioEl.muted = muted;
+      this.audioEl.volume = muted ? 0 : this.volume;
     }
-    if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(muted ? 0 : 0.24, this.ctx.currentTime, 0.04);
+    this.emit();
+  }
+
+  public setVolume(vol: number): void {
+    const safe = Math.max(0, Math.min(1, vol));
+    this.volume = safe;
+    if (safe > 0 && this.muted) {
+      this.muted = false;
+    }
+    if (this.audioEl) {
+      this.audioEl.muted = this.muted;
+      this.audioEl.volume = this.muted ? 0 : this.volume;
+    }
+    this.emit();
+  }
+
+  public seek(sec: number): void {
+    const el = this.audioEl;
+    if (!el) return;
+    if (Number.isFinite(el.duration) && el.duration > 0) {
+      el.currentTime = Math.max(0, Math.min(sec, Math.max(0, el.duration - 0.25)));
+      this.emit();
     }
   }
 
-  public seek(sec: number) {
-    if (this.audioEl && Number.isFinite(this.audioEl.duration) && this.audioEl.duration > 0) {
-      this.audioEl.currentTime = Math.min(sec, Math.max(0, this.audioEl.duration - 0.5));
-    }
-  }
-
-  private async resolvePreviewUrl(track: Track): Promise<string | null> {
-    if (this.previewCache.has(track.id)) {
-      return this.previewCache.get(track.id) ?? null;
-    }
-    const query = track.itunesQuery || `${track.artist} ${track.title}`;
-    try {
-      const controller = new AbortController();
-      const timeout = window.setTimeout(() => controller.abort(), 3500);
-      const res = await fetch(
-        `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&entity=song&limit=5`,
-        { signal: controller.signal }
-      );
-      window.clearTimeout(timeout);
-      if (!res.ok) {
-        this.previewCache.set(track.id, null);
-        return null;
-      }
-      const data = (await res.json()) as {
-        results?: Array<{ previewUrl?: string; artistName?: string; trackName?: string }>;
-      };
-      const results = data.results || [];
-      const artistLower = track.artist.toLowerCase();
-      const exact =
-        results.find(
-          (r) =>
-            r.previewUrl &&
-            r.artistName &&
-            r.artistName.toLowerCase().includes(artistLower.split(' ')[0])
-        ) || results.find((r) => Boolean(r.previewUrl));
-
-      const url = exact?.previewUrl || null;
-      this.previewCache.set(track.id, url);
-      return url;
-    } catch {
-      this.previewCache.set(track.id, null);
-      return null;
-    }
-  }
-
-  public start(track: Track) {
-    this.stop();
-    this.currentTrack = track;
-    const token = ++this.playToken;
-
-    const startFallback = () => {
-      if (token !== this.playToken) return;
-      this.startSynth(track);
-    };
-
-    // 1. Real creator-uploaded audio file on Lungobay server
-    if (track.audioUrl) {
-      this.playHtmlAudio(track.audioUrl, token, startFallback);
-      return;
-    }
-
-    // 2. Producer beats without uploaded audio play via instrumental groove synth
-    if (track.kind === 'beat' || !track.itunesQuery) {
-      startFallback();
-      return;
-    }
-
-    const cached = this.previewCache.get(track.id);
-    if (cached) {
-      this.playHtmlAudio(cached, token, startFallback);
-      return;
-    }
-
-    this.resolvePreviewUrl(track).then((previewUrl) => {
-      if (token !== this.playToken) return;
-      if (previewUrl) {
-        this.playHtmlAudio(previewUrl, token, startFallback);
-      } else {
-        startFallback();
-      }
-    });
-  }
-
-  private playHtmlAudio(url: string, token: number, onErrorFallback: () => void) {
+  /**
+   * Starts or resumes HD audio playback SYNCHRONOUSLY within the user's click event
+   * so Chrome, Edge, Safari, and mobile browsers immediately output audio without blocking.
+   */
+  public start(track: Track): void {
     const el = this.ensureAudioEl();
-    if (!el) {
-      onErrorFallback();
-      return;
+    if (!el) return;
+
+    const token = ++this.playToken;
+    const streamUrl = `/api/tracks/${encodeURIComponent(track.id)}/stream-audio`;
+    const isSameTrack = this.currentTrack?.id === track.id && el.src.includes(streamUrl);
+
+    this.currentTrack = track;
+    this.error = null;
+    this.isBuffering = !isSameTrack;
+    el.muted = this.muted;
+    el.volume = this.muted ? 0 : this.volume;
+
+    if (!isSameTrack) {
+      el.pause();
+      el.src = streamUrl;
+      el.currentTime = 0;
+      el.load();
     }
-    this.stopSynth();
-    el.pause();
-    el.src = url;
-    el.currentTime = 0;
-    el.volume = this.muted ? 0 : 0.8;
 
-    const handleError = () => {
-      if (token === this.playToken) {
-        onErrorFallback();
-      }
-    };
-    el.onerror = handleError;
-    el.play().catch(() => {
-      if (token === this.playToken) {
-        onErrorFallback();
-      }
-    });
-  }
+    this.emit();
 
-  private startSynth(track: Track) {
-    this.stopSynth();
-    const ctx = this.ensureContext();
-    if (!ctx || !this.masterGain) return;
-
-    this.step = 0;
-    const stepMs = (60 / track.bpm / 2) * 1000;
-
-    this.playStep(track, 0);
-    this.timerId = window.setInterval(() => {
-      this.step = (this.step + 1) % 16;
-      this.playStep(track, this.step);
-    }, stepMs);
-  }
-
-  private stopSynth() {
-    if (this.timerId !== null) {
-      window.clearInterval(this.timerId);
-      this.timerId = null;
+    const playPromise = el.play();
+    if (playPromise && typeof playPromise.catch === 'function') {
+      playPromise.catch((err: unknown) => {
+        if (token !== this.playToken) return;
+        this.isPlaying = false;
+        this.isBuffering = false;
+        this.error =
+          err instanceof Error && err.name === 'NotAllowedError'
+            ? 'Tap Play again to enable audio in your browser.'
+            : 'Audio playback interrupted. Tap Play to retry.';
+        this.emit();
+      });
     }
   }
 
-  public stop() {
+  public stop(): void {
     this.playToken++;
-    this.stopSynth();
+    this.isPlaying = false;
+    this.isBuffering = false;
     if (this.audioEl) {
       this.audioEl.pause();
     }
-  }
-
-  private playStep(track: Track, step: number) {
-    const ctx = this.ctx;
-    const out = this.masterGain;
-    if (!ctx || !out || ctx.state !== 'running') return;
-
-    const now = ctx.currentTime;
-    const root = track.keyFreq;
-    const scale = [1, 1.125, 1.25, 1.5, 1.667, 2, 2.25];
-
-    const isBikutsi = track.mood === 'bikutsi';
-    const isMbole = track.mood === 'mbole';
-    const isMakossa = track.mood === 'makossa';
-    const isHipHop = track.mood === 'hiphop';
-
-    const kickHit = isBikutsi
-      ? step % 3 === 0
-      : isHipHop
-        ? step === 0 || step === 6 || step === 10
-        : isMbole
-          ? step % 4 === 0 || step === 10
-          : step % 4 === 0 || (isMakossa && step === 14);
-    if (kickHit) {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(isMbole ? 128 : 110, now);
-      osc.frequency.exponentialRampToValueAtTime(42, now + 0.14);
-      gain.gain.setValueAtTime(0.45, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
-      osc.connect(gain);
-      gain.connect(out);
-      osc.start(now);
-      osc.stop(now + 0.19);
-    }
-
-    if (
-      (isMakossa && (step === 2 || step === 6 || step === 10 || step === 14)) ||
-      (isBikutsi && step % 2 === 1) ||
-      (isMbole && (step === 3 || step === 7 || step === 11 || step === 15)) ||
-      step === 4 ||
-      step === 12
-    ) {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(isMbole ? 1420 : 980, now);
-      osc.frequency.exponentialRampToValueAtTime(280, now + 0.045);
-      gain.gain.setValueAtTime(0.09, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
-      osc.connect(gain);
-      gain.connect(out);
-      osc.start(now);
-      osc.stop(now + 0.06);
-    }
-
-    const bassPattern = isMakossa
-      ? [0, -1, 0, 2, -1, 3, -1, 4, 0, -1, 2, -1, 3, -1, 1, -1]
-      : isBikutsi
-        ? [0, -1, -1, 2, -1, -1, 3, -1, 4, -1, -1, 2, 1, -1, -1, -1]
-        : isMbole
-          ? [0, 0, -1, 3, -1, 0, 2, -1, 0, -1, 4, -1, 3, -1, 1, -1]
-          : [0, -1, -1, 0, 2, -1, 3, -1, 4, -1, -1, 3, 2, -1, 1, -1];
-    const bassIdx = bassPattern[step];
-    if (bassIdx >= 0) {
-      const osc = ctx.createOscillator();
-      const filter = ctx.createBiquadFilter();
-      const gain = ctx.createGain();
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime((root * scale[bassIdx]) / 2, now);
-      filter.type = 'lowpass';
-      filter.frequency.setValueAtTime(isMakossa ? 520 : 380, now);
-      gain.gain.setValueAtTime(0.24, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
-      osc.connect(filter);
-      filter.connect(gain);
-      gain.connect(out);
-      osc.start(now);
-      osc.stop(now + 0.26);
-    }
-
-    const melodyPattern = [2, -1, 4, 3, -1, 5, -1, 4, 2, -1, 3, 1, -1, 4, -1, 2];
-    const melIdx = melodyPattern[(step + (this.currentTrack ? track.title.length % 4 : 0)) % 16];
-    if (melIdx >= 0 && step % 2 === 0) {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = track.mood === 'afropop' || track.mood === 'soul' ? 'sine' : 'triangle';
-      osc.frequency.setValueAtTime(root * scale[melIdx], now);
-      gain.gain.setValueAtTime(0.14, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
-      osc.connect(gain);
-      gain.connect(out);
-      osc.start(now);
-      osc.stop(now + 0.36);
-    }
+    this.emit();
   }
 }
 
-export const audioEngine = new LungobayAudioEngine();
+export const audioEngine = new LungobayHdAudioEngine();
 
 /**
- * Triggers a real server-verified audio download from /api/tracks/:id/download.
- * The server verifies the buyer's Fapshi payment entitlement before serving the file.
+ * Triggers a real server-verified HD audio download from /api/tracks/:id/download.
  */
 export function downloadTrackWav(track: Track) {
   const a = document.createElement('a');

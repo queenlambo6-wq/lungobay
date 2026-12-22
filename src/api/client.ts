@@ -124,6 +124,23 @@ export interface StudioOverviewPayload {
   fapshi: FapshiGatewayStatus;
 }
 
+export interface DatabaseStatsPayload {
+  dbPath: string;
+  dbSizeBytes: number;
+  mediaBlobBytes: number;
+  durability: string;
+  tables: {
+    users: number;
+    tracks: number;
+    transactions: number;
+    entitlements: number;
+    payouts: number;
+    mediaBlobs: number;
+    emailDeliveries: number;
+  };
+  backups: Array<{ filename: string; sizeBytes: number; createdAt: string }>;
+}
+
 export interface AdminOverviewPayload {
   stats: {
     grossVolumeXaf: number;
@@ -299,6 +316,18 @@ export const api = {
       { method: 'DELETE' }
     ),
 
+  uploadTrackAudio: (trackId: string, audioFile: File) => {
+    const fd = new FormData();
+    fd.append('audio', audioFile);
+    return apiRequest<{ track: Track; savedInDatabase: boolean; sizeBytes: number }>(
+      `/api/studio/tracks/${encodeURIComponent(trackId)}/audio`,
+      {
+        method: 'POST',
+        body: fd,
+      }
+    );
+  },
+
   requestPayout: (payload: { amount: number; network: MoMoNetwork; phone: string }) =>
     apiRequest<{
       payout: PayoutRecord;
@@ -347,4 +376,13 @@ export const api = {
       `/api/admin/tracks/${encodeURIComponent(trackId)}`,
       { method: 'DELETE' }
     ),
+
+  getDatabaseStats: () => apiRequest<DatabaseStatsPayload>('/api/admin/database/stats'),
+
+  createDatabaseBackup: () =>
+    apiRequest<{
+      backup: { filename: string; path: string; sizeBytes: number };
+      stats: DatabaseStatsPayload;
+      message: string;
+    }>('/api/admin/database/backup', { method: 'POST' }),
 };

@@ -739,6 +739,31 @@ export function ArtistStudioView({
                           </option>
                         ))}
                       </select>
+                      <label
+                        title="Upload / replace HD Audio Master (MP3/WAV/FLAC)"
+                        className="p-1.5 rounded border border-light-outline-variant text-light-on-surface-variant hover:text-studio-red hover:border-studio-red cursor-pointer"
+                      >
+                        <FileAudio className="w-3.5 h-3.5" />
+                        <input
+                          type="file"
+                          accept="audio/*,.mp3,.wav,.flac,.m4a,.ogg"
+                          className="hidden"
+                          onChange={async (e) => {
+                            const file = e.target.files?.[0];
+                            e.target.value = '';
+                            if (!file) return;
+                            try {
+                              const res = await api.uploadTrackAudio(track.id, file);
+                              onTrackPriceUpdated(res.track);
+                              showNotice(
+                                `Saved HD master "${file.name}" for "${track.title}" into database.`
+                              );
+                            } catch (err) {
+                              showNotice(err instanceof ApiError ? err.message : 'Audio upload failed.');
+                            }
+                          }}
+                        />
+                      </label>
                       <button
                         type="button"
                         title="Edit title & city"

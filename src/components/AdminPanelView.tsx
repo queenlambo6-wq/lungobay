@@ -16,13 +16,16 @@ import {
   Mail,
   LogOut,
   RefreshCw,
+  Database,
+  Download,
+  FileAudio,
 } from 'lucide-react';
 import { AuthUser, PlatformFeeConfig } from '../types';
-import { AdminOverviewPayload, api, ApiError } from '../api/client';
+import { AdminOverviewPayload, api, ApiError, DatabaseStatsPayload } from '../api/client';
 import { formatXAF } from '../data/catalog';
 import { LanguageToggle, useI18n } from '../i18n';
 
-type AdminTab = 'overview' | 'fees' | 'users' | 'catalog' | 'ledger';
+type AdminTab = 'overview' | 'fees' | 'users' | 'catalog' | 'ledger' | 'database';
 
 interface AdminPanelViewProps {
   user: AuthUser | null;
@@ -42,6 +45,8 @@ export function AdminPanelView({
   const { lang } = useI18n();
   const [tab, setTab] = useState<AdminTab>('overview');
   const [data, setData] = useState<AdminOverviewPayload | null>(null);
+  const [dbStats, setDbStats] = useState<DatabaseStatsPayload | null>(null);
+  const [backingUp, setBackingUp] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -62,8 +67,9 @@ export function AdminPanelView({
     setLoading(true);
     setError('');
     try {
-      const res = await api.getAdminOverview();
+      const [res, dbRes] = await Promise.all([api.getAdminOverview(), api.getDatabaseStats()]);
       setData(res);
+      setDbStats(dbRes);
       setFeeForm(res.feeConfig);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not load admin dashboard.');
@@ -213,6 +219,7 @@ export function AdminPanelView({
             { id: 'users' as AdminTab, label: `Artists & Users (${data?.users.length ?? 0})`, icon: Users },
             { id: 'catalog' as AdminTab, label: `Catalog (${data?.tracks.length ?? 0})`, icon: Disc3 },
             { id: 'ledger' as AdminTab, label: 'Fapshi & Email Ledger', icon: Receipt },
+            { id: 'database' as AdminTab, label: 'Safe Database & Backups', icon: Database },
           ].map(({ id, label, icon: Icon }) => (
             <button
               key={id}
@@ -755,6 +762,44 @@ export function AdminPanelView({
                         </td>
                         <td className="py-3 px-4 text-right">
                           <div className="inline-flex items-center gap-2">
+                            <label
+                              title="Upload real HD audio master into SQLite database"
+                              className="inline-flex items-center gap-1 rounded px-2.5 py-1 font-label text-xs border border-light-outline-variant text-light-on-surface hover:border-studio-red hover:text-studio-red cursor-pointer"
+                            >
+                              <FileAudio className="w-3 h-3" />
+                              <span>{tr.audioUrl ? 'Replace HD' : 'Upload HD'}</span>
+                              <input
+                                type="file"
+                                accept="audio/*,.mp3,.wav,.flac,.m4a,.ogg"
+                                className="hidden"
+                                onChange={async (e) => {
+                                  const file = e.target.files?.[0];
+                                  e.target.value = '';
+                                  if (!file) return;
+                                  try {
+                                    const res = await api.uploadTrackAudio(tr.id, file);
+                                    setData((prev) =>
+                                      prev
+                                        ? {
+                                            ...prev,
+                                            tracks: prev.tracks.map((item) =>
+                                              item.id === tr.id ? res.track : item
+                                            ),
+                                          }
+                                        : prev
+                                    );
+                                    await onPlatformMutated();
+                                    showNotice(
+                                      `Uploaded HD master "${file.name}" for "${tr.title}" into SQLite.`
+                                    );
+                                  } catch (err) {
+                                    showNotice(
+                                      err instanceof ApiError ? err.message : 'Upload failed.'
+                                    );
+                                  }
+                                }}
+                              />
+                            </label>
                             <button
                               type="button"
                               onClick={async () => {
@@ -935,6 +980,101 @@ export function AdminPanelView({
                           </div>
                           <span className="font-mono text-[11px] text-studio-red">
                             {eml.downloadLinks.length} download link(s)
+                          </span>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </section>
+              </div>
+            )}
+
+            {/* SAFE DATABASE & HOT BACKUPS TAB */}
+            {tab === 'database' && dbStats && (
+              <div className="flex flex-col gap-5">
+                <div className="rounded-lg bg-studio-black text-white border border-studio-border p-6 flex flex-wrap items-center justify-between gap-4">
+                  <div className="flex flex-col gap-1">
+                    <span className="font-label text-label-sm text-studio-red">
+                      Persistent Single-File Database · {dbStats.durability}
+                    </span>
+                    <h2 className="font-headline text-headline-md">
+                      Lungobay Safe Database &amp; Media Vault
+                    </h2>
+                    <p className="font-mono text-xs text-studio-muted break-all">
+                      {dbStats.dbPath} · {(dbStats.dbSizeBytes / 1024).toFixed(1)} KB total ·{' '}
+                      {(dbStats.mediaBlobBytes / (1024 * 1024)).toFixed(2)} MB stored HD audio/covers
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={backingUp}
+                      onClick={async () => {
+                        setBackingUp(true);
+                        try {
+                          const res = await api.createDatabaseBackup();
+                          setDbStats(res.stats);
+                          showNotice(res.message);
+                        } catch (err) {
+                          showNotice(err instanceof ApiError ? err.message : 'Backup failed.');
+                        } finally {
+                          setBackingUp(false);
+                        }
+                      }}
+                      className="inline-flex items-center gap-2 rounded-md bg-studio-red text-white px-4 py-2.5 font-label text-label-sm hover:bg-studio-red-hover disabled:opacity-60"
+                    >
+                      <Database className="w-4 h-4" />
+                      <span>{backingUp ? 'Creating Snapshot...' : 'Create Hot Backup'}</span>
+                    </button>
+                    <a
+                      href="/api/admin/database/download"
+                      className="inline-flex items-center gap-2 rounded-md bg-white text-studio-black px-4 py-2.5 font-label text-label-sm hover:bg-light-surface-container"
+                    >
+                      <Download className="w-4 h-4" />
+                      <span>Download .db Backup</span>
+                    </a>
+                  </div>
+                </div>
+
+                {/* Table Row Counts */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
+                  {[
+                    { label: 'Users & Artists', value: dbStats.tables.users },
+                    { label: 'Songs & Beats', value: dbStats.tables.tracks },
+                    { label: 'HD Media Blobs', value: dbStats.tables.mediaBlobs },
+                    { label: 'Fapshi Orders', value: dbStats.tables.transactions },
+                    { label: 'Owned Licenses', value: dbStats.tables.entitlements },
+                    { label: 'MoMo Payouts', value: dbStats.tables.payouts },
+                    { label: 'Email Logs', value: dbStats.tables.emailDeliveries },
+                  ].map((item) => (
+                    <div
+                      key={item.label}
+                      className="rounded-lg bg-white border border-light-outline-variant p-3.5 flex flex-col gap-1"
+                    >
+                      <span className="font-label text-[11px] text-light-on-surface-variant">
+                        {item.label}
+                      </span>
+                      <span className="font-headline text-title-lg tabular-nums">{item.value}</span>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Hot Backup History */}
+                <section className="flex flex-col gap-2">
+                  <h3 className="font-headline text-title-lg">
+                    Saved Hot Backup Snapshots ({dbStats.backups.length})
+                  </h3>
+                  <div className="rounded-lg bg-white border border-light-outline-variant divide-y divide-light-outline-variant">
+                    {dbStats.backups.length === 0 ? (
+                      <p className="p-5 text-center font-body text-sm text-light-on-surface-variant">
+                        No backup snapshots yet. Click &quot;Create Hot Backup&quot; above to create an atomic SQLite snapshot.
+                      </p>
+                    ) : (
+                      dbStats.backups.map((bk) => (
+                        <div key={bk.filename} className="p-3.5 flex items-center justify-between gap-3 text-xs font-mono">
+                          <span className="text-light-on-surface truncate">{bk.filename}</span>
+                          <span className="text-light-on-surface-variant shrink-0">
+                            {(bk.sizeBytes / 1024).toFixed(1)} KB · {new Date(bk.createdAt).toLocaleString()}
                           </span>
                         </div>
                       ))

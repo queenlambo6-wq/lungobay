@@ -32,12 +32,15 @@ import type {
 const DATA_DIR = process.env.VERCEL
   ? path.join(os.tmpdir(), 'lungobay-data')
   : path.resolve(process.cwd(), 'data');
-const DB_PATH = path.join(DATA_DIR, 'lungobay.db');
+export const DB_PATH = path.join(DATA_DIR, 'lungobay.db');
+export const BACKUPS_DIR = path.join(DATA_DIR, 'backups');
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
+fs.mkdirSync(BACKUPS_DIR, { recursive: true });
 
 export const db = new DatabaseSync(DB_PATH);
 db.exec('PRAGMA journal_mode = WAL;');
+db.exec('PRAGMA synchronous = FULL;');
 db.exec('PRAGMA foreign_keys = ON;');
 
 export function hashPassword(password: string, existingSalt?: string): string {
@@ -250,6 +253,17 @@ export function initDatabase(): void {
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
+    CREATE TABLE IF NOT EXISTS media_blobs (
+      id TEXT PRIMARY KEY,
+      kind TEXT NOT NULL,
+      filename TEXT NOT NULL,
+      mime_type TEXT NOT NULL,
+      size_bytes INTEGER NOT NULL,
+      sha256 TEXT NOT NULL,
+      data BLOB NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
     CREATE INDEX IF NOT EXISTS idx_tracks_artist ON tracks(artist_id);
     CREATE INDEX IF NOT EXISTS idx_transactions_fapshi ON transactions(fapshi_trans_id);
     CREATE INDEX IF NOT EXISTS idx_transactions_buyer ON transactions(buyer_token);
@@ -258,15 +272,18 @@ export function initDatabase(): void {
     CREATE INDEX IF NOT EXISTS idx_entitlements_user ON entitlements(user_id);
     CREATE INDEX IF NOT EXISTS idx_payouts_artist ON payouts(artist_id);
     CREATE INDEX IF NOT EXISTS idx_email_deliveries_tx ON email_deliveries(transaction_id);
+    CREATE INDEX IF NOT EXISTS idx_media_blobs_kind ON media_blobs(kind);
   `);
 
-  // Safe migrations for existing databases created prior to fee/admin upgrades
+  // Safe migrations for existing databases created prior to fee/admin/media upgrades
   ensureColumn('users', 'is_admin', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('transactions', 'fapshi_fee', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('payouts', 'fapshi_fee', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('payouts', 'momo_fee', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('payouts', 'platform_fee', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('payouts', 'net_amount', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('tracks', 'audio_blob_id', 'TEXT');
+  ensureColumn('tracks', 'cover_blob_id', 'TEXT');
 
   // Backfill net_amount on legacy seeded payouts
   db.exec(`
@@ -580,6 +597,8 @@ export interface DbTrackRow {
   cover: string | null;
   cover_accent: string | null;
   audio_url: string | null;
+  audio_blob_id: string | null;
+  cover_blob_id: string | null;
   duration: string;
   duration_sec: number;
   price: number;
@@ -658,6 +677,109 @@ export interface DbEmailDeliveryRow {
   receipt_url: string;
   error_message: string | null;
   created_at: string;
+}
+
+export interface DbMediaBlobRow {
+  id: string;
+  kind: string;
+  filename: string;
+  mime_type: string;
+  size_bytes: number;
+  sha256: string;
+  data: Uint8Array;
+  created_at: string;
+}
+
+export function saveMediaBlob(params: {
+  kind: 'audio' | 'cover';
+  filename: string;
+  mimeType: string;
+  buffer: Buffer;
+}): string {
+  const id = `blob_${params.kind}_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+  const sha256 = crypto.createHash('sha256').update(params.buffer).digest('hex');
+  db.prepare(`
+    INSERT INTO media_blobs (id, kind, filename, mime_type, size_bytes, sha256, data)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    id,
+    params.kind,
+    params.filename,
+    params.mimeType,
+    params.buffer.length,
+    sha256,
+    new Uint8Array(params.buffer)
+  );
+  return id;
+}
+
+export function getMediaBlob(id: string): DbMediaBlobRow | undefined {
+  return db.prepare('SELECT * FROM media_blobs WHERE id = ?').get(id) as unknown as
+    | DbMediaBlobRow
+    | undefined;
+}
+
+export function createHotDatabaseBackup(): { filename: string; path: string; sizeBytes: number } {
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const filename = `lungobay-backup-${stamp}.db`;
+  const dest = path.join(BACKUPS_DIR, filename);
+  const escaped = dest.replace(/'/g, "''");
+  db.exec(`VACUUM INTO '${escaped}'`);
+  const stat = fs.statSync(dest);
+  return { filename, path: dest, sizeBytes: stat.size };
+}
+
+export function getDatabaseStats() {
+  const countOf = (table: string) =>
+    (db.prepare(`SELECT COUNT(*) as c FROM ${table}`).get() as { c: number }).c;
+
+  let dbSizeBytes = 0;
+  try {
+    dbSizeBytes = fs.statSync(DB_PATH).size;
+  } catch {
+    dbSizeBytes = 0;
+  }
+
+  const blobBytes =
+    (db.prepare('SELECT COALESCE(SUM(size_bytes), 0) as total FROM media_blobs').get() as {
+      total: number;
+    }).total || 0;
+
+  let backups: Array<{ filename: string; sizeBytes: number; createdAt: string }> = [];
+  try {
+    backups = fs
+      .readdirSync(BACKUPS_DIR)
+      .filter((f) => f.endsWith('.db'))
+      .map((filename) => {
+        const st = fs.statSync(path.join(BACKUPS_DIR, filename));
+        return {
+          filename,
+          sizeBytes: st.size,
+          createdAt: st.mtime.toISOString(),
+        };
+      })
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, 15);
+  } catch {
+    backups = [];
+  }
+
+  return {
+    dbPath: DB_PATH,
+    dbSizeBytes,
+    mediaBlobBytes: blobBytes,
+    durability: 'SQLite WAL · synchronous=FULL',
+    tables: {
+      users: countOf('users'),
+      tracks: countOf('tracks'),
+      transactions: countOf('transactions'),
+      entitlements: countOf('entitlements'),
+      payouts: countOf('payouts'),
+      mediaBlobs: countOf('media_blobs'),
+      emailDeliveries: countOf('email_deliveries'),
+    },
+    backups,
+  };
 }
 
 export function mapTrackRow(row: DbTrackRow): Track {

@@ -8,13 +8,17 @@ import cookieParser from 'cookie-parser';
 import multer from 'multer';
 import dotenv from 'dotenv';
 import {
+  BACKUPS_DIR,
+  createHotDatabaseBackup,
   db,
   DbEmailDeliveryRow,
   DbPayoutRow,
   DbTrackRow,
   DbTransactionRow,
   DbUserRow,
+  getDatabaseStats,
   getFeaturedEp,
+  getMediaBlob,
   getPlatformFeeConfig,
   hashPassword,
   initDatabase,
@@ -24,6 +28,7 @@ import {
   mapTrackRow,
   mapTransactionToPurchase,
   maskCameroonPhone,
+  saveMediaBlob,
   settleTransactionIfPaid,
   updatePlatformFeeConfig,
   verifyPassword,
@@ -41,9 +46,9 @@ import {
   sendPayout,
   verifyWebhookSecret,
 } from './fapshi';
+import { renderHdStereoWav } from './hdAudio';
 import { calculateSaleBreakdown, calculateWithdrawalBreakdown } from './fees';
 import { sendPurchaseDeliveryEmail, verifySignedDownloadToken } from './mailer';
-import { generateSeedTrackWavBuffer } from './wav';
 import type { AuthUser, BeatLicenseTier, Genre, MoMoNetwork } from '../src/types';
 
 const envLocalPath = path.resolve(process.cwd(), '.env.local');
@@ -267,11 +272,163 @@ function buildReceiptText(tx: DbTransactionRow): string {
   ].join('\n');
 }
 
+function streamBufferWithRange(
+  req: Request,
+  res: Response,
+  buf: Buffer,
+  contentType: string,
+  extraHeaders?: Record<string, string>
+): void {
+  const total = buf.length;
+  const range = req.headers.range;
+  res.setHeader('Accept-Ranges', 'bytes');
+  res.setHeader('Content-Type', contentType);
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  if (extraHeaders) {
+    for (const [k, v] of Object.entries(extraHeaders)) res.setHeader(k, v);
+  }
+
+  if (range) {
+    const match = /bytes=(\d*)-(\d*)/.exec(range);
+    if (match) {
+      const start = match[1] ? parseInt(match[1], 10) : 0;
+      const end = match[2] ? Math.min(parseInt(match[2], 10), total - 1) : total - 1;
+      if (start >= total || start > end) {
+        res.status(416).setHeader('Content-Range', `bytes */${total}`).end();
+        return;
+      }
+      const chunk = buf.subarray(start, end + 1);
+      res.status(206);
+      res.setHeader('Content-Range', `bytes ${start}-${end}/${total}`);
+      res.setHeader('Content-Length', chunk.length);
+      res.send(chunk);
+      return;
+    }
+  }
+
+  res.status(200);
+  res.setHeader('Content-Length', total);
+  res.send(buf);
+}
+
+const hdAudioCache = new Map<string, { buf: Buffer; mimeType: string; source: string }>();
+
+async function resolveTrackStreamBuffer(
+  trackRow: DbTrackRow
+): Promise<{ buf: Buffer; mimeType: string; source: string }> {
+  // 1. Creator-uploaded HD audio stored safely inside SQLite media_blobs
+  if (trackRow.audio_blob_id) {
+    const blob = getMediaBlob(trackRow.audio_blob_id);
+    if (blob) {
+      return {
+        buf: Buffer.from(blob.data),
+        mimeType: blob.mime_type || 'audio/mpeg',
+        source: 'master-db',
+      };
+    }
+  }
+
+  // 2. Creator-uploaded HD audio on disk
+  if (trackRow.audio_url && trackRow.audio_url.startsWith('/uploads/audio/')) {
+    const diskPath = path.join(UPLOADS_ROOT, trackRow.audio_url.replace(/^\/uploads\//, ''));
+    if (fs.existsSync(diskPath)) {
+      const ext = path.extname(diskPath).toLowerCase();
+      const mimeMap: Record<string, string> = {
+        '.mp3': 'audio/mpeg',
+        '.wav': 'audio/wav',
+        '.m4a': 'audio/mp4',
+        '.ogg': 'audio/ogg',
+        '.flac': 'audio/flac',
+        '.aac': 'audio/aac',
+      };
+      return {
+        buf: fs.readFileSync(diskPath),
+        mimeType: mimeMap[ext] || 'audio/mpeg',
+        source: 'master-disk',
+      };
+    }
+  }
+
+  const cached = hdAudioCache.get(trackRow.id);
+  if (cached) return cached;
+
+  // 3. Official Apple/iTunes high-quality audio preview fetched server-side (zero CORS issues!)
+  if (trackRow.kind === 'song' && trackRow.itunes_query) {
+    try {
+      const ctrl = new AbortController();
+      const t1 = setTimeout(() => ctrl.abort(), 3500);
+      const searchRes = await fetch(
+        `https://itunes.apple.com/search?term=${encodeURIComponent(trackRow.itunes_query)}&entity=song&limit=5`,
+        { signal: ctrl.signal }
+      );
+      clearTimeout(t1);
+      if (searchRes.ok) {
+        const json = (await searchRes.json()) as {
+          results?: Array<{ previewUrl?: string; artistName?: string }>;
+        };
+        const results = json.results || [];
+        const artistFirst = trackRow.artist.toLowerCase().split(' ')[0];
+        const match =
+          results.find(
+            (r) => r.previewUrl && r.artistName?.toLowerCase().includes(artistFirst)
+          ) || results.find((r) => Boolean(r.previewUrl));
+
+        if (match?.previewUrl) {
+          const ctrl2 = new AbortController();
+          const t2 = setTimeout(() => ctrl2.abort(), 5000);
+          const audioRes = await fetch(match.previewUrl, { signal: ctrl2.signal });
+          clearTimeout(t2);
+          if (audioRes.ok) {
+            const arr = Buffer.from(await audioRes.arrayBuffer());
+            if (arr.length > 4096) {
+              const entry = {
+                buf: arr,
+                mimeType: audioRes.headers.get('content-type') || 'audio/mp4',
+                source: 'hd-preview',
+              };
+              hdAudioCache.set(trackRow.id, entry);
+              return entry;
+            }
+          }
+        }
+      }
+    } catch {
+      // Fall through seamlessly to HD Stereo Studio WAV renderer
+    }
+  }
+
+  // 4. Studio-grade 44.1kHz 16-bit Stereo HD WAV renderer (instant, lush stereo Afrobeats/Makossa/Hip-Hop/Bikutsi/Mbole)
+  const mapped = mapTrackRow(trackRow);
+  const wav = renderHdStereoWav(mapped, 20);
+  const entry = {
+    buf: wav,
+    mimeType: 'audio/wav',
+    source: 'hd-studio-wav',
+  };
+  if (hdAudioCache.size > 40) {
+    const oldest = hdAudioCache.keys().next().value;
+    if (oldest) hdAudioCache.delete(oldest);
+  }
+  hdAudioCache.set(trackRow.id, entry);
+  return entry;
+}
+
 function streamTrackFile(res: Response, trackRow: DbTrackRow): void {
   const safeBase = `${trackRow.title}-${trackRow.artist}`
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/(^-|-$)/g, '');
+
+  if (trackRow.audio_blob_id) {
+    const blob = getMediaBlob(trackRow.audio_blob_id);
+    if (blob) {
+      const ext = path.extname(blob.filename) || '.wav';
+      res.setHeader('Content-Type', blob.mime_type || 'audio/wav');
+      res.setHeader('Content-Disposition', `attachment; filename="${safeBase}${ext}"`);
+      res.send(Buffer.from(blob.data));
+      return;
+    }
+  }
 
   if (trackRow.audio_url && trackRow.audio_url.startsWith('/uploads/audio/')) {
     const diskPath = path.join(UPLOADS_ROOT, trackRow.audio_url.replace(/^\/uploads\//, ''));
@@ -282,9 +439,9 @@ function streamTrackFile(res: Response, trackRow: DbTrackRow): void {
     }
   }
 
-  const wav = generateSeedTrackWavBuffer(trackRow.key_freq || 220, 5);
+  const wav = renderHdStereoWav(mapTrackRow(trackRow), 24);
   res.setHeader('Content-Type', 'audio/wav');
-  res.setHeader('Content-Disposition', `attachment; filename="${safeBase}.wav"`);
+  res.setHeader('Content-Disposition', `attachment; filename="${safeBase}-hd-44khz.wav"`);
   res.send(wav);
 }
 
@@ -509,6 +666,33 @@ export function createApiApp() {
     db.prepare('UPDATE tracks SET streams = streams + 1 WHERE id = ?').run(trackId);
     db.prepare('UPDATE users SET monthly_streams = monthly_streams + 1 WHERE id = ?').run(track.artist_id);
     res.json({ ok: true, streams: track.streams + 1 });
+  });
+
+  // Real Same-Origin HD Audio Stream (HTTP 206 Range streaming for instant playback & seeking)
+  app.get('/api/tracks/:id/stream-audio', async (req, res) => {
+    try {
+      const trackRow = queryOne<DbTrackRow>('SELECT * FROM tracks WHERE id = ?', req.params.id);
+      if (!trackRow) {
+        res.status(404).json({ error: 'Track not found.' });
+        return;
+      }
+      const audio = await resolveTrackStreamBuffer(trackRow);
+      streamBufferWithRange(req, res, audio.buf, audio.mimeType, {
+        'X-Lungobay-Audio-Source': audio.source,
+      });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Audio stream error.' });
+    }
+  });
+
+  // Serve media blobs stored safely inside SQLite (covers & uploaded masters)
+  app.get('/api/media/:id', (req, res) => {
+    const blob = getMediaBlob(req.params.id);
+    if (!blob) {
+      res.status(404).send('Media not found');
+      return;
+    }
+    streamBufferWithRange(req, res, Buffer.from(blob.data), blob.mime_type);
   });
 
   // =========================================================
@@ -1261,12 +1445,46 @@ export function createApiApp() {
       };
 
       const id = `trk_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
-      const audioUrl = audioFile ? `/uploads/audio/${audioFile.filename}` : null;
-      const coverUrl = coverFile
-        ? `/uploads/covers/${coverFile.filename}`
-        : kind === 'beat'
-          ? '/src/assets/images/cover_yaounde_nights_1797962676729.jpg'
-          : '/src/assets/images/cover_wouri_echoes_1797962676473.jpg';
+      let audioBlobId: string | null = null;
+      let coverBlobId: string | null = null;
+
+      // Persist uploaded audio & cover safely inside SQLite media_blobs (up to 25 MB) + disk!
+      if (audioFile && fs.existsSync(audioFile.path)) {
+        const audioBuf = fs.readFileSync(audioFile.path);
+        if (audioBuf.length <= 25 * 1024 * 1024) {
+          audioBlobId = saveMediaBlob({
+            kind: 'audio',
+            filename: audioFile.originalname || audioFile.filename,
+            mimeType: audioFile.mimetype || 'audio/mpeg',
+            buffer: audioBuf,
+          });
+        }
+      }
+
+      if (coverFile && fs.existsSync(coverFile.path)) {
+        const coverBuf = fs.readFileSync(coverFile.path);
+        if (coverBuf.length <= 10 * 1024 * 1024) {
+          coverBlobId = saveMediaBlob({
+            kind: 'cover',
+            filename: coverFile.originalname || coverFile.filename,
+            mimeType: coverFile.mimetype || 'image/jpeg',
+            buffer: coverBuf,
+          });
+        }
+      }
+
+      const audioUrl = audioBlobId
+        ? `/api/tracks/${id}/stream-audio`
+        : audioFile
+          ? `/uploads/audio/${audioFile.filename}`
+          : null;
+      const coverUrl = coverBlobId
+        ? `/api/media/${coverBlobId}`
+        : coverFile
+          ? `/uploads/covers/${coverFile.filename}`
+          : kind === 'beat'
+            ? '/src/assets/images/cover_yaounde_nights_1797962676729.jpg'
+            : '/src/assets/images/cover_wouri_echoes_1797962676473.jpg';
 
       if (user.role === 'listener') {
         db.prepare("UPDATE users SET role = 'artist_producer' WHERE id = ?").run(user.id);
@@ -1275,9 +1493,9 @@ export function createApiApp() {
       db.prepare(`
         INSERT INTO tracks (
           id, kind, title, artist, artist_id, city, genre, genre_label,
-          cover, audio_url, duration, duration_sec, price, beat_prices,
-          musical_key, featured_in_fresh, bpm, key_freq, mood
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 220, ?)
+          cover, audio_url, audio_blob_id, cover_blob_id, duration, duration_sec,
+          price, beat_prices, musical_key, featured_in_fresh, bpm, key_freq, mood
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 220, ?)
       `).run(
         id,
         kind,
@@ -1289,6 +1507,8 @@ export function createApiApp() {
         genreLabelMap[genre],
         coverUrl,
         audioUrl,
+        audioBlobId,
+        coverBlobId,
         duration,
         durationSec,
         price,
@@ -1302,6 +1522,71 @@ export function createApiApp() {
 
       const created = queryOne<DbTrackRow>('SELECT * FROM tracks WHERE id = ?', id)!;
       res.status(201).json({ track: mapTrackRow(created) });
+    }
+  );
+
+  // Upload or replace a real HD audio master file on ANY existing song or beat (saved into SQLite!)
+  app.post(
+    '/api/studio/tracks/:id/audio',
+    (req, res, next) => {
+      const authed = asAuthed(req);
+      if (!authed.currentUser) {
+        res.status(401).json({ error: 'Please sign in first.' });
+        return;
+      }
+      uploadMiddleware.single('audio')(req, res, (err) => {
+        if (err) {
+          res.status(400).json({ error: err instanceof Error ? err.message : 'Audio upload failed.' });
+          return;
+        }
+        next();
+      });
+    },
+    (req, res) => {
+      const authed = asAuthed(req);
+      const track = queryOne<DbTrackRow>('SELECT * FROM tracks WHERE id = ?', req.params.id);
+      if (!track) {
+        res.status(404).json({ error: 'Track not found.' });
+        return;
+      }
+      if (track.artist_id !== authed.currentUser!.id && authed.currentUser!.is_admin !== 1) {
+        res.status(403).json({ error: 'You can only upload audio for your own releases.' });
+        return;
+      }
+      const audioFile = req.file;
+      if (!audioFile || !fs.existsSync(audioFile.path)) {
+        res.status(400).json({ error: 'Select an MP3, WAV, FLAC, M4A, or OGG audio file.' });
+        return;
+      }
+
+      const buf = fs.readFileSync(audioFile.path);
+      const blobId =
+        buf.length <= 25 * 1024 * 1024
+          ? saveMediaBlob({
+              kind: 'audio',
+              filename: audioFile.originalname || audioFile.filename,
+              mimeType: audioFile.mimetype || 'audio/mpeg',
+              buffer: buf,
+            })
+          : null;
+
+      const audioUrl = blobId
+        ? `/api/tracks/${track.id}/stream-audio`
+        : `/uploads/audio/${audioFile.filename}`;
+
+      db.prepare('UPDATE tracks SET audio_url = ?, audio_blob_id = ? WHERE id = ?').run(
+        audioUrl,
+        blobId,
+        track.id
+      );
+      hdAudioCache.delete(track.id);
+
+      const updated = queryOne<DbTrackRow>('SELECT * FROM tracks WHERE id = ?', track.id)!;
+      res.json({
+        track: mapTrackRow(updated),
+        savedInDatabase: Boolean(blobId),
+        sizeBytes: buf.length,
+      });
     }
   );
 
@@ -1719,6 +2004,36 @@ export function createApiApp() {
     }
     db.prepare('DELETE FROM tracks WHERE id = ?').run(track.id);
     res.json({ ok: true, deletedId: track.id });
+  });
+
+  // Admin Database Health, Hot Backups & Full SQLite Export
+  app.get('/api/admin/database/stats', requireAdmin, (_req, res) => {
+    res.json(getDatabaseStats());
+  });
+
+  app.post('/api/admin/database/backup', requireAdmin, (_req, res) => {
+    try {
+      const backup = createHotDatabaseBackup();
+      res.status(201).json({
+        backup,
+        stats: getDatabaseStats(),
+        message: `Safe hot backup created: ${backup.filename}`,
+      });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Backup failed.' });
+    }
+  });
+
+  app.get('/api/admin/database/download', requireAdmin, (_req, res) => {
+    try {
+      const snapshot = createHotDatabaseBackup();
+      res.download(snapshot.path, snapshot.filename, () => {
+        // Keep latest backup cleanly inside data/backups/
+        void BACKUPS_DIR;
+      });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Database export failed.' });
+    }
   });
 
   return app;
