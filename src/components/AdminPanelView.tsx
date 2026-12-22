@@ -20,10 +20,11 @@ import {
   Download,
   FileAudio,
 } from 'lucide-react';
-import { AuthUser, PlatformFeeConfig } from '../types';
+import { AccountTier, AuthUser, PlatformFeeConfig } from '../types';
 import { AdminOverviewPayload, api, ApiError, DatabaseStatsPayload } from '../api/client';
 import { formatXAF } from '../data/catalog';
 import { LanguageToggle, useI18n } from '../i18n';
+import { TierBadge } from './TierBadge';
 
 type AdminTab = 'overview' | 'fees' | 'users' | 'catalog' | 'ledger' | 'database';
 
@@ -47,6 +48,7 @@ export function AdminPanelView({
   const [data, setData] = useState<AdminOverviewPayload | null>(null);
   const [dbStats, setDbStats] = useState<DatabaseStatsPayload | null>(null);
   const [backingUp, setBackingUp] = useState(false);
+  const [syncingMedia, setSyncingMedia] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -632,6 +634,7 @@ export function AdminPanelView({
                     <tr className="border-b border-light-outline-variant font-label text-label-sm text-light-on-surface-variant">
                       <th className="py-3 px-4">Creator / User</th>
                       <th className="py-3 px-4">Role</th>
+                      <th className="py-3 px-4">Account Tier</th>
                       <th className="py-3 px-4">MoMo Wallet</th>
                       <th className="py-3 px-4 text-right">Balance (XAF)</th>
                       <th className="py-3 px-4 text-right">Controls</th>
@@ -646,6 +649,7 @@ export function AdminPanelView({
                               {u.name}
                             </span>
                             {u.verifiedMoMo && <BadgeCheck className="w-4 h-4 text-studio-red" />}
+                            <TierBadge tier={u.accountTier} showFree />
                             {u.isAdmin && (
                               <span className="rounded bg-studio-black text-white px-1.5 py-0.5 font-mono text-[10px]">
                                 ADMIN
@@ -685,6 +689,37 @@ export function AdminPanelView({
                             <option value="artist">Artist</option>
                             <option value="producer">Producer</option>
                             <option value="artist_producer">Artist &amp; Producer</option>
+                          </select>
+                        </td>
+                        <td className="py-3 px-4">
+                          <select
+                            aria-label={`Account tier for ${u.name}`}
+                            value={u.accountTier || 'free'}
+                            onChange={async (e) => {
+                              const nextTier = e.target.value as AccountTier;
+                              try {
+                                const res = await api.updateAdminUser(u.id, { accountTier: nextTier });
+                                setData((prev) =>
+                                  prev
+                                    ? {
+                                        ...prev,
+                                        users: prev.users.map((item) =>
+                                          item.id === u.id ? res.user : item
+                                        ),
+                                      }
+                                    : prev
+                                );
+                                await onPlatformMutated();
+                                showNotice(`Updated ${u.name} account tier to ${nextTier.toUpperCase()}.`);
+                              } catch (err) {
+                                showNotice(err instanceof ApiError ? err.message : 'Tier update failed.');
+                              }
+                            }}
+                            className="rounded border border-light-outline-variant bg-white px-2 py-1 font-label text-xs uppercase"
+                          >
+                            <option value="free">Free</option>
+                            <option value="featured">Featured</option>
+                            <option value="gold">Gold</option>
                           </select>
                         </td>
                         <td className="py-3 px-4 font-mono text-xs text-light-on-surface-variant">
@@ -1006,6 +1041,27 @@ export function AdminPanelView({
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={syncingMedia}
+                      onClick={async () => {
+                        setSyncingMedia(true);
+                        try {
+                          const res = await api.syncAdminCatalogMedia(false);
+                          await loadAdminData();
+                          await onPlatformMutated();
+                          showNotice(res.message);
+                        } catch (err) {
+                          showNotice(err instanceof ApiError ? err.message : 'Media sync failed.');
+                        } finally {
+                          setSyncingMedia(false);
+                        }
+                      }}
+                      className="inline-flex items-center gap-2 rounded-md bg-studio-elevated border border-studio-border text-white px-4 py-2.5 font-label text-label-sm hover:border-studio-red disabled:opacity-60"
+                    >
+                      <RefreshCw className={`w-4 h-4 ${syncingMedia ? 'animate-spin' : ''}`} />
+                      <span>{syncingMedia ? 'Syncing Real Media...' : 'Sync Real Audios & Covers'}</span>
+                    </button>
                     <button
                       type="button"
                       disabled={backingUp}

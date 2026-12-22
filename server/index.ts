@@ -1,8 +1,11 @@
 import 'dotenv/config';
 import crypto from 'node:crypto';
+import dns from 'node:dns';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+
+dns.setDefaultResultOrder('ipv4first');
 import express, { Request, Response, NextFunction } from 'express';
 import cookieParser from 'cookie-parser';
 import multer from 'multer';
@@ -47,9 +50,15 @@ import {
   verifyWebhookSecret,
 } from './fapshi';
 import { renderHdStereoWav } from './hdAudio';
-import { calculateSaleBreakdown, calculateWithdrawalBreakdown } from './fees';
+import {
+  ACCOUNT_PLANS,
+  calculateSaleBreakdown,
+  calculateWithdrawalBreakdown,
+  getPlanForTier,
+} from './fees';
+import { syncCatalogRealMediaToDatabase } from './mediaSync';
 import { sendPurchaseDeliveryEmail, verifySignedDownloadToken } from './mailer';
-import type { AuthUser, BeatLicenseTier, Genre, MoMoNetwork } from '../src/types';
+import type { AccountTier, AuthUser, BeatLicenseTier, Genre, MoMoNetwork } from '../src/types';
 
 const envLocalPath = path.resolve(process.cwd(), '.env.local');
 if (fs.existsSync(envLocalPath)) {
@@ -129,12 +138,16 @@ function queryAll<T>(sql: string, ...params: (string | number | null)[]): T[] {
 }
 
 function toAuthUser(row: DbUserRow): AuthUser {
+  const tier: AccountTier =
+    row.account_tier === 'gold' || row.account_tier === 'featured' ? row.account_tier : 'free';
   return {
     id: row.id,
     email: row.email,
     name: row.name,
     role: row.role as AuthUser['role'],
     isAdmin: row.is_admin === 1,
+    accountTier: tier,
+    tierExpiresAt: row.tier_expires_at ?? undefined,
     city: row.city,
     genreLabel: row.genre_label,
     bio: row.bio,
@@ -320,9 +333,14 @@ async function resolveTrackStreamBuffer(
   if (trackRow.audio_blob_id) {
     const blob = getMediaBlob(trackRow.audio_blob_id);
     if (blob) {
+      const rawMime = blob.mime_type || 'audio/mpeg';
+      const safeMime =
+        rawMime.includes('m4p') || rawMime.includes('m4a') || rawMime.includes('aac')
+          ? 'audio/mp4'
+          : rawMime;
       return {
         buf: Buffer.from(blob.data),
-        mimeType: blob.mime_type || 'audio/mpeg',
+        mimeType: safeMime,
         source: 'master-db',
       };
     }
@@ -490,12 +508,15 @@ async function deliverPurchaseToEmail(tx: DbTransactionRow, recipientEmail: stri
   return mapEmailDeliveryRow(row);
 }
 
-function resolvePurchaseItem(params: {
-  itemType: 'track' | 'ep' | 'beat';
-  itemId: string;
-  licenseTier?: BeatLicenseTier;
-}): {
-  itemType: 'track' | 'ep' | 'beat';
+function resolvePurchaseItem(
+  params: {
+    itemType: 'track' | 'ep' | 'beat' | 'subscription';
+    itemId: string;
+    licenseTier?: BeatLicenseTier;
+  },
+  buyerTier: AccountTier = 'free'
+): {
+  itemType: 'track' | 'ep' | 'beat' | 'subscription';
   itemId: string;
   title: string;
   artist: string;
@@ -504,6 +525,29 @@ function resolvePurchaseItem(params: {
   amount: number;
   licenseTier: BeatLicenseTier | null;
 } {
+  if (params.itemType === 'subscription') {
+    if (params.itemId !== 'featured' && params.itemId !== 'gold') {
+      throw new FapshiError('Choose Featured or Gold account plan.', 400, 'INVALID_PLAN');
+    }
+    const plan = ACCOUNT_PLANS[params.itemId];
+    return {
+      itemType: 'subscription',
+      itemId: plan.id,
+      title: `${plan.name} (30-Day Membership)`,
+      artist: 'Lungobay Platform',
+      artistId: 'admin',
+      trackIds: [],
+      amount: plan.monthlyPriceXaf,
+      licenseTier: null,
+    };
+  }
+
+  const applyGoldDiscount = (rawAmount: number) => {
+    const pct = getPlanForTier(buyerTier).buyerDiscountPct;
+    if (!pct) return rawAmount;
+    return Math.max(100, Math.round(rawAmount * (1 - pct / 100)));
+  };
+
   if (params.itemType === 'ep') {
     const ep = getFeaturedEp();
     if (ep.id !== params.itemId) {
@@ -516,7 +560,7 @@ function resolvePurchaseItem(params: {
       artist: ep.artist,
       artistId: ep.artistId,
       trackIds: ep.trackIds,
-      amount: ep.epPrice,
+      amount: applyGoldDiscount(ep.epPrice),
       licenseTier: null,
     };
   }
@@ -545,7 +589,7 @@ function resolvePurchaseItem(params: {
       artist: track.artist,
       artistId: track.artistId,
       trackIds: [track.id],
-      amount,
+      amount: applyGoldDiscount(amount),
       licenseTier: tier,
     };
   }
@@ -557,7 +601,7 @@ function resolvePurchaseItem(params: {
     artist: track.artist,
     artistId: track.artistId,
     trackIds: [track.id],
-    amount: track.price,
+    amount: applyGoldDiscount(track.price),
     licenseTier: null,
   };
 }
@@ -649,6 +693,7 @@ export function createApiApp() {
       purchases,
       payouts,
       feeConfig: getPlatformFeeConfig(),
+      accountPlans: Object.values(ACCOUNT_PLANS),
       fapshi: getPublicGatewayStatus(),
     });
   });
@@ -869,14 +914,28 @@ export function createApiApp() {
     const authed = asAuthed(req);
     try {
       const { itemType, itemId, licenseTier, phone, network, email, payerName } = req.body || {};
-      const item = resolvePurchaseItem({ itemType, itemId, licenseTier });
+      if (itemType === 'subscription' && !authed.currentUser) {
+        res.status(401).json({ error: 'Sign in first to upgrade your account to Featured or Gold.' });
+        return;
+      }
+      const buyerTier: AccountTier =
+        authed.currentUser?.account_tier === 'gold' || authed.currentUser?.account_tier === 'featured'
+          ? (authed.currentUser.account_tier as AccountTier)
+          : 'free';
+      const item = resolvePurchaseItem({ itemType, itemId, licenseTier }, buyerTier);
+
+      const creatorRow = queryOne<DbUserRow>('SELECT * FROM users WHERE id = ?', item.artistId);
+      const creatorTier: AccountTier =
+        creatorRow?.account_tier === 'gold' || creatorRow?.account_tier === 'featured'
+          ? (creatorRow.account_tier as AccountTier)
+          : 'free';
 
       const localPhone = normalizeCameroonPhone(String(phone || ''));
       const resolvedNetwork: MoMoNetwork =
         network === 'orange' || network === 'mtn' ? network : detectNetworkFromPhone(localPhone);
 
       const feeCfg = getPlatformFeeConfig();
-      const split = calculateSaleBreakdown(item.amount, item.itemType, feeCfg);
+      const split = calculateSaleBreakdown(item.amount, item.itemType, feeCfg, creatorTier);
 
       const txId = `tx_${crypto.randomUUID().replace(/-/g, '').slice(0, 14)}`;
       const externalId = `lb_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
@@ -968,10 +1027,24 @@ export function createApiApp() {
     const authed = asAuthed(req);
     try {
       const { itemType, itemId, licenseTier, email } = req.body || {};
-      const item = resolvePurchaseItem({ itemType, itemId, licenseTier });
+      if (itemType === 'subscription' && !authed.currentUser) {
+        res.status(401).json({ error: 'Sign in first to upgrade your account to Featured or Gold.' });
+        return;
+      }
+      const buyerTier: AccountTier =
+        authed.currentUser?.account_tier === 'gold' || authed.currentUser?.account_tier === 'featured'
+          ? (authed.currentUser.account_tier as AccountTier)
+          : 'free';
+      const item = resolvePurchaseItem({ itemType, itemId, licenseTier }, buyerTier);
+
+      const creatorRow = queryOne<DbUserRow>('SELECT * FROM users WHERE id = ?', item.artistId);
+      const creatorTier: AccountTier =
+        creatorRow?.account_tier === 'gold' || creatorRow?.account_tier === 'featured'
+          ? (creatorRow.account_tier as AccountTier)
+          : 'free';
 
       const feeCfg = getPlatformFeeConfig();
-      const split = calculateSaleBreakdown(item.amount, item.itemType, feeCfg);
+      const split = calculateSaleBreakdown(item.amount, item.itemType, feeCfg, creatorTier);
 
       const cfg = getFapshiConfig();
       const txId = `tx_${crypto.randomUUID().replace(/-/g, '').slice(0, 14)}`;
@@ -1395,6 +1468,22 @@ export function createApiApp() {
     (req, res) => {
       const authed = asAuthed(req);
       const user = authed.currentUser!;
+
+      // Enforce Free / Featured / Gold upload quota
+      const userPlan = getPlanForTier(user.account_tier);
+      if (userPlan.maxUploads !== null && user.is_admin !== 1) {
+        const currentCount =
+          (queryOne<{ c: number }>('SELECT COUNT(*) as c FROM tracks WHERE artist_id = ?', user.id)
+            ?.c ?? 0);
+        if (currentCount >= userPlan.maxUploads) {
+          res.status(403).json({
+            error: `Your ${userPlan.name} allows up to ${userPlan.maxUploads} uploads. Upgrade to Featured (25 uploads) or Gold (Unlimited) to publish more!`,
+            code: 'UPGRADE_REQUIRED',
+          });
+          return;
+        }
+      }
+
       const files = (req.files || {}) as Record<string, Express.Multer.File[]>;
       const audioFile = files.audio?.[0];
       const coverFile = files.cover?.[0];
@@ -1708,7 +1797,11 @@ export function createApiApp() {
         ? rawNetwork
         : detectNetworkFromPhone(localPhone);
 
-    const breakdown = calculateWithdrawalBreakdown(amount, network, feeCfg);
+    const creatorTier: AccountTier =
+      authed.currentUser.account_tier === 'gold' || authed.currentUser.account_tier === 'featured'
+        ? (authed.currentUser.account_tier as AccountTier)
+        : 'free';
+    const breakdown = calculateWithdrawalBreakdown(amount, network, feeCfg, creatorTier);
     if (breakdown.netPayoutAmount < 100) {
       res.status(400).json({
         error: 'Net payout after Fapshi & MoMo fees must be at least 100 XAF.',
@@ -1947,6 +2040,10 @@ export function createApiApp() {
       typeof body.verifiedMoMo === 'boolean' ? (body.verifiedMoMo ? 1 : 0) : user.verified_momo;
     const nextAdmin =
       typeof body.isAdmin === 'boolean' ? (body.isAdmin ? 1 : 0) : user.is_admin;
+    const validTiers: AccountTier[] = ['free', 'featured', 'gold'];
+    const nextTier: AccountTier = validTiers.includes(body.accountTier)
+      ? body.accountTier
+      : ((user.account_tier as AccountTier) || 'free');
     const nextWallet =
       typeof body.walletBalance === 'number' && Number.isFinite(body.walletBalance)
         ? Math.max(0, Math.round(body.walletBalance))
@@ -1954,9 +2051,9 @@ export function createApiApp() {
 
     db.prepare(`
       UPDATE users
-      SET role = ?, verified_momo = ?, is_admin = ?, wallet_balance = ?
+      SET role = ?, verified_momo = ?, is_admin = ?, account_tier = ?, wallet_balance = ?
       WHERE id = ?
-    `).run(nextRole, nextVerified, nextAdmin, nextWallet, user.id);
+    `).run(nextRole, nextVerified, nextAdmin, nextTier, nextWallet, user.id);
 
     const updated = queryOne<DbUserRow>('SELECT * FROM users WHERE id = ?', user.id)!;
     res.json({ user: toAuthUser(updated) });
@@ -2028,11 +2125,26 @@ export function createApiApp() {
     try {
       const snapshot = createHotDatabaseBackup();
       res.download(snapshot.path, snapshot.filename, () => {
-        // Keep latest backup cleanly inside data/backups/
         void BACKUPS_DIR;
       });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Database export failed.' });
+    }
+  });
+
+  // Sync real official song audios & high-res cover arts from iTunes + Deezer into SQLite media_blobs
+  app.post('/api/admin/catalog/sync-media', requireAdmin, async (req, res) => {
+    try {
+      const force = Boolean(req.body?.force);
+      const onlyTrackId = typeof req.body?.trackId === 'string' ? req.body.trackId : undefined;
+      const report = await syncCatalogRealMediaToDatabase({ force, onlyTrackId });
+      hdAudioCache.clear();
+      res.json({
+        ...report,
+        message: `Synced ${report.audiosStored} real audio(s) and ${report.coversStored} official cover art(s) into SQLite database.`,
+      });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Media sync failed.' });
     }
   });
 

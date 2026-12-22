@@ -16,8 +16,10 @@ import {
   Download,
   Smartphone,
   Shield,
+  Crown,
 } from 'lucide-react';
 import {
+  AccountPlanDefinition,
   AppView,
   ArtistProfile,
   AuthUser,
@@ -50,6 +52,8 @@ import { ArtistsView, ChartsView, LibraryView } from './components/SecondaryView
 import { AuthModal } from './components/AuthModal';
 import { InstallAppModal } from './components/InstallAppModal';
 import { AdminPanelView } from './components/AdminPanelView';
+import { PlansModal } from './components/PlansModal';
+import { TierBadge } from './components/TierBadge';
 import { usePwaInstall } from './hooks/usePwaInstall';
 import { LanguageToggle, useI18n } from './i18n';
 import { api } from './api/client';
@@ -85,6 +89,7 @@ export default function App() {
   const [purchases, setPurchases] = useState<PurchaseRecord[]>([]);
   const [payouts, setPayouts] = useState<PayoutRecord[]>([]);
   const [feeConfig, setFeeConfig] = useState<PlatformFeeConfig | null>(null);
+  const [accountPlans, setAccountPlans] = useState<AccountPlanDefinition[]>([]);
   const [fapshiStatus, setFapshiStatus] = useState<FapshiGatewayStatus | null>(null);
 
   // Discovery controls
@@ -110,6 +115,7 @@ export default function App() {
   const [momoInfoOpen, setMomoInfoOpen] = useState<boolean>(false);
   const [authModalOpen, setAuthModalOpen] = useState<boolean>(false);
   const [installModalOpen, setInstallModalOpen] = useState<boolean>(false);
+  const [plansModalOpen, setPlansModalOpen] = useState<boolean>(false);
   const [globalNotice, setGlobalNotice] = useState<string>('');
 
   const pwa = usePwaInstall();
@@ -147,6 +153,7 @@ export default function App() {
       setPurchases(data.purchases);
       setPayouts(data.payouts);
       setFeeConfig(data.feeConfig);
+      if (Array.isArray(data.accountPlans)) setAccountPlans(data.accountPlans);
       setFapshiStatus(data.fapshi);
     } catch {
       // Keep fallback UI visible if backend temporarily restarts
@@ -410,6 +417,7 @@ export default function App() {
             setUser((prev) => (prev ? { ...prev, walletBalance: nextBalance } : prev));
           }}
           onRefreshStudio={handleRefreshStudio}
+          onOpenPlans={() => setPlansModalOpen(true)}
           onBackToDiscover={() => navigate('discover')}
         />
         <AuthModal
@@ -419,6 +427,15 @@ export default function App() {
             setUser(u);
             void refreshBootstrap();
           }}
+        />
+        <PlansModal
+          open={plansModalOpen}
+          user={user}
+          plans={accountPlans}
+          fapshiStatus={fapshiStatus}
+          onClose={() => setPlansModalOpen(false)}
+          onOpenAuth={() => setAuthModalOpen(true)}
+          onTierUpgraded={refreshBootstrap}
         />
       </>
     );
@@ -511,7 +528,10 @@ export default function App() {
         {user ? (
           <div className="rounded-md bg-studio-elevated border border-studio-border px-3 py-2.5 flex items-center justify-between gap-2">
             <div className="min-w-0">
-              <p className="font-label text-label-sm text-white truncate">{user.name}</p>
+              <div className="flex items-center gap-1.5 min-w-0">
+                <p className="font-label text-label-sm text-white truncate">{user.name}</p>
+                <TierBadge tier={user.accountTier} showFree />
+              </div>
               <p className="font-mono text-[11px] text-studio-muted truncate">
                 {formatXAF(user.walletBalance)}
               </p>
@@ -537,6 +557,28 @@ export default function App() {
             <span>{lang === 'fr' ? 'Connexion / Inscription' : 'Sign In / Sign Up'}</span>
           </button>
         )}
+
+        {/* Free / Featured / Gold Plans Button */}
+        <button
+          type="button"
+          onClick={() => {
+            setMobileMenuOpen(false);
+            setPlansModalOpen(true);
+          }}
+          className="w-full rounded-md bg-amber-400/15 border border-amber-400/40 px-3.5 py-2 flex items-center justify-between gap-2 font-label text-label-sm text-amber-300 hover:bg-amber-400 hover:text-studio-black transition-colors"
+        >
+          <span className="inline-flex items-center gap-2">
+            <Crown className="w-4 h-4 shrink-0" />
+            <span>
+              {user?.accountTier === 'gold'
+                ? 'Gold Member'
+                : user?.accountTier === 'featured'
+                  ? 'Featured · Go Gold'
+                  : 'Free · Featured · Gold'}
+            </span>
+          </span>
+          <ArrowRight className="w-3.5 h-3.5" />
+        </button>
 
         <div className="flex items-center justify-between px-1">
           <span className="font-label text-label-sm text-studio-muted">Language / Langue</span>
@@ -792,6 +834,17 @@ export default function App() {
           setUser(u);
           void refreshBootstrap();
         }}
+      />
+
+      {/* Account Tiers (Free / Featured / Gold) Modal */}
+      <PlansModal
+        open={plansModalOpen}
+        user={user}
+        plans={accountPlans}
+        fapshiStatus={fapshiStatus}
+        onClose={() => setPlansModalOpen(false)}
+        onOpenAuth={() => setAuthModalOpen(true)}
+        onTierUpgraded={refreshBootstrap}
       />
 
       {/* Direct Website PWA Install Modal */}

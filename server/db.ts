@@ -277,6 +277,8 @@ export function initDatabase(): void {
 
   // Safe migrations for existing databases created prior to fee/admin/media upgrades
   ensureColumn('users', 'is_admin', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('users', 'account_tier', "TEXT NOT NULL DEFAULT 'free'");
+  ensureColumn('users', 'tier_expires_at', 'TEXT');
   ensureColumn('transactions', 'fapshi_fee', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('payouts', 'fapshi_fee', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn('payouts', 'momo_fee', 'INTEGER NOT NULL DEFAULT 0');
@@ -377,6 +379,14 @@ function seedInitialData(): void {
       isLocko ? INITIAL_ARTIST_DIRECT_REVENUE : isKezzy ? 1260750 : isChaze ? 180450 : 145000
     );
   }
+
+  // Seed showcase account tiers on seeded artists (only if still default 'free')
+  db.exec(`
+    UPDATE users SET account_tier = 'gold'
+    WHERE id IN ('locko', 'kezzy-west', 'manu-dibango', 'admin') AND account_tier = 'free';
+    UPDATE users SET account_tier = 'featured'
+    WHERE id IN ('chaze-black-hero', 'charlotte-dipanda', 'salatiel') AND account_tier = 'free';
+  `);
 
   // 4. Featured EP
   db.prepare(`
@@ -566,6 +576,8 @@ export interface DbUserRow {
   name: string;
   role: string;
   is_admin: number;
+  account_tier: string;
+  tier_expires_at: string | null;
   city: string;
   genre_label: string;
   bio: string;
@@ -835,6 +847,8 @@ export function mapArtistRow(row: DbUserRow): ArtistProfile {
     verifiedMoMo: row.verified_momo === 1,
     momoMasked: maskCameroonPhone(row.momo_phone),
     momoNetwork: (row.momo_network === 'orange' ? 'orange' : 'mtn') as MoMoNetwork,
+    accountTier:
+      row.account_tier === 'gold' || row.account_tier === 'featured' ? row.account_tier : 'free',
   };
 }
 
@@ -971,37 +985,50 @@ export function settleTransactionIfPaid(
           WHERE id = ?
         `).run(financialTransId ?? null, nowIso, transactionId);
 
-        const trackIds = JSON.parse(fresh.track_ids) as string[];
-        const insertEntitlement = db.prepare(`
-          INSERT OR IGNORE INTO entitlements (id, user_id, buyer_token, track_id, transaction_id, license_tier)
-          VALUES (?, ?, ?, ?, ?, ?)
-        `);
-        for (const tid of trackIds) {
-          insertEntitlement.run(
-            `ent_${crypto.randomUUID().slice(0, 12)}`,
-            fresh.user_id,
-            fresh.buyer_token,
-            tid,
-            fresh.id,
-            fresh.license_tier
-          );
-        }
+        if (fresh.item_type === 'subscription') {
+          const targetTier =
+            fresh.item_id === 'gold' || fresh.item_id === 'featured' ? fresh.item_id : 'featured';
+          const expiresIso = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+          if (fresh.user_id) {
+            db.prepare('UPDATE users SET account_tier = ?, tier_expires_at = ? WHERE id = ?').run(
+              targetTier,
+              expiresIso,
+              fresh.user_id
+            );
+          }
+        } else {
+          const trackIds = JSON.parse(fresh.track_ids) as string[];
+          const insertEntitlement = db.prepare(`
+            INSERT OR IGNORE INTO entitlements (id, user_id, buyer_token, track_id, transaction_id, license_tier)
+            VALUES (?, ?, ?, ?, ?, ?)
+          `);
+          for (const tid of trackIds) {
+            insertEntitlement.run(
+              `ent_${crypto.randomUUID().slice(0, 12)}`,
+              fresh.user_id,
+              fresh.buyer_token,
+              tid,
+              fresh.id,
+              fresh.license_tier
+            );
+          }
 
-        const leadTrackId = trackIds[0];
-        if (leadTrackId) {
-          db.prepare('UPDATE tracks SET buys = buys + 1, earnings = earnings + ? WHERE id = ?').run(
-            fresh.artist_share,
-            leadTrackId
-          );
-        }
+          const leadTrackId = trackIds[0];
+          if (leadTrackId) {
+            db.prepare('UPDATE tracks SET buys = buys + 1, earnings = earnings + ? WHERE id = ?').run(
+              fresh.artist_share,
+              leadTrackId
+            );
+          }
 
-        db.prepare(`
-          UPDATE users
-          SET wallet_balance = wallet_balance + ?,
-              direct_sales_count = direct_sales_count + 1,
-              direct_sales_revenue = direct_sales_revenue + ?
-          WHERE id = ?
-        `).run(fresh.artist_share, fresh.artist_share, fresh.artist_id);
+          db.prepare(`
+            UPDATE users
+            SET wallet_balance = wallet_balance + ?,
+                direct_sales_count = direct_sales_count + 1,
+                direct_sales_revenue = direct_sales_revenue + ?
+            WHERE id = ?
+          `).run(fresh.artist_share, fresh.artist_share, fresh.artist_id);
+        }
       }
       db.exec('COMMIT');
     } catch (err) {

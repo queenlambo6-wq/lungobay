@@ -18,6 +18,7 @@ import { LanguageToggle, useI18n } from '../i18n';
 import { formatPaymentMethodLabel } from '../utils/payment';
 import { downloadPurchaseReceipt } from '../utils/audioEngine';
 import { api, ApiError } from '../api/client';
+import { TierBadge } from './TierBadge';
 
 interface ChartsViewProps {
   tracks: Track[];
@@ -572,6 +573,7 @@ export function ArtistsView({
                     {artist.verifiedMoMo && (
                       <BadgeCheck className="w-4 h-4 text-studio-red shrink-0" />
                     )}
+                    <TierBadge tier={artist.accountTier} />
                   </div>
                   <p className="font-label text-label-sm text-light-on-surface-variant">
                     <span className="text-studio-red">{translateRole(artist.role)}</span> · {artist.city} ·{' '}

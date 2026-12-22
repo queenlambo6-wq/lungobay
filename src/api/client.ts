@@ -1,4 +1,6 @@
 import type {
+  AccountPlanDefinition,
+  AccountTier,
   ArtistProfile,
   AuthUser,
   BeatLicenseTier,
@@ -70,6 +72,7 @@ export interface BootstrapPayload {
   purchases: PurchaseRecord[];
   payouts: PayoutRecord[];
   feeConfig: PlatformFeeConfig;
+  accountPlans: AccountPlanDefinition[];
   fapshi: FapshiGatewayStatus;
 }
 
@@ -217,9 +220,9 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  // Fapshi Collections
+  // Fapshi Collections (Songs, Beats, EPs, and Featured/Gold Account Upgrades)
   directPay: (payload: {
-    itemType: 'track' | 'ep' | 'beat';
+    itemType: 'track' | 'ep' | 'beat' | 'subscription';
     itemId: string;
     licenseTier?: BeatLicenseTier;
     phone: string;
@@ -233,7 +236,7 @@ export const api = {
     }),
 
   initiateHostedPay: (payload: {
-    itemType: 'track' | 'ep' | 'beat';
+    itemType: 'track' | 'ep' | 'beat' | 'subscription';
     itemId: string;
     licenseTier?: BeatLicenseTier;
     email?: string;
@@ -354,6 +357,7 @@ export const api = {
       role?: AuthUser['role'];
       verifiedMoMo?: boolean;
       isAdmin?: boolean;
+      accountTier?: AccountTier;
       walletBalance?: number;
     }
   ) =>
@@ -385,4 +389,15 @@ export const api = {
       stats: DatabaseStatsPayload;
       message: string;
     }>('/api/admin/database/backup', { method: 'POST' }),
+
+  syncAdminCatalogMedia: (force = false) =>
+    apiRequest<{
+      checked: number;
+      audiosStored: number;
+      coversStored: number;
+      message: string;
+    }>('/api/admin/catalog/sync-media', {
+      method: 'POST',
+      body: JSON.stringify({ force }),
+    }),
 };

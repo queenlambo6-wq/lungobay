@@ -18,6 +18,20 @@ export type PaymentMethod = MoMoNetwork | 'fapshi';
 
 export type CatalogItemKind = 'song' | 'beat';
 
+export type AccountTier = 'free' | 'featured' | 'gold';
+
+export interface AccountPlanDefinition {
+  id: AccountTier;
+  name: string;
+  monthlyPriceXaf: number;
+  maxUploads: number | null; // null = unlimited
+  creatorCommissionDiscountPct: number; // % reduction on Lungobay platform profit
+  buyerDiscountPct: number; // % discount for member purchases
+  featuredPlacement: boolean;
+  zeroPlatformWithdrawFee: boolean;
+  highlights: string[];
+}
+
 export type BeatLicenseTier = 'lease' | 'stems' | 'exclusive';
 
 export interface BeatLicensePrices {
@@ -126,6 +140,7 @@ export interface ArtistProfile {
   verifiedMoMo: boolean;
   momoMasked: string;
   momoNetwork: MoMoNetwork;
+  accountTier: AccountTier;
 }
 
 export interface AuthUser {
@@ -134,6 +149,8 @@ export interface AuthUser {
   name: string;
   role: 'listener' | 'artist' | 'producer' | 'artist_producer';
   isAdmin: boolean;
+  accountTier: AccountTier;
+  tierExpiresAt?: string;
   city: string;
   genreLabel: string;
   bio: string;
@@ -168,7 +185,7 @@ export interface PayoutRecord {
 export interface PurchaseRecord {
   id: string;
   itemId: string;
-  itemType: 'track' | 'ep' | 'beat';
+  itemType: 'track' | 'ep' | 'beat' | 'subscription';
   licenseTier?: BeatLicenseTier;
   title: string;
   artist: string;

@@ -37,6 +37,7 @@ import { CoverArt } from './CoverArt';
 import { LanguageToggle, useI18n } from '../i18n';
 import { api, ApiError } from '../api/client';
 import { isValidCameroonPhone } from '../utils/payment';
+import { TierBadge } from './TierBadge';
 
 export interface UploadReleasePayload {
   kind: CatalogItemKind;
@@ -71,6 +72,7 @@ interface ArtistStudioViewProps {
   onTrackDeleted: (trackId: string) => void;
   onPayoutCompleted: (payout: PayoutRecord, nextWalletBalance: number) => void;
   onRefreshStudio: () => Promise<void>;
+  onOpenPlans: () => void;
   onBackToDiscover: () => void;
 }
 
@@ -93,6 +95,7 @@ export function ArtistStudioView({
   onTrackDeleted,
   onPayoutCompleted,
   onRefreshStudio,
+  onOpenPlans,
   onBackToDiscover,
 }: ArtistStudioViewProps) {
   const { t, lang } = useI18n();
@@ -408,8 +411,9 @@ export function ArtistStudioView({
               <AudioWaveform className="w-[18px] h-[18px]" />
             </div>
             <div className="min-w-0">
-              <span className="font-headline text-title-md text-white block truncate">
-                {t('studioTitle')}
+              <span className="font-headline text-title-md text-white flex items-center gap-2 truncate">
+                <span>{t('studioTitle')}</span>
+                <TierBadge tier={user.accountTier} showFree />
               </span>
               <span className="font-label text-label-sm text-studio-muted block truncate">
                 {user.name} · {user.city}
@@ -418,6 +422,13 @@ export function ArtistStudioView({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={onOpenPlans}
+              className="hidden sm:inline-flex items-center gap-1 rounded-md bg-amber-400 text-studio-black px-2.5 py-1 font-label text-label-sm hover:bg-amber-300 transition-colors whitespace-nowrap"
+            >
+              <span>{user.accountTier === 'gold' ? 'Gold Plan' : 'Upgrade Plan'}</span>
+            </button>
             <LanguageToggle variant="dark" />
             <button
               type="button"
