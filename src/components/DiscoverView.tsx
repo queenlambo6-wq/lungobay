@@ -1,4 +1,4 @@
-import { BadgeCheck, Play, Pause, Search, Menu, Check, ArrowRight } from 'lucide-react';
+import { BadgeCheck, Play, Pause, Search, Menu, Check, ArrowRight, Download } from 'lucide-react';
 import { Genre, ReleaseEP, Track } from '../types';
 import { ASSETS, GENRE_FILTERS, formatXAF } from '../data/catalog';
 import { CoverArt } from './CoverArt';
@@ -23,6 +23,8 @@ interface DiscoverViewProps {
   onOpenMobileMenu: () => void;
   onOpenStudio: () => void;
   onShowMoMoInfo: () => void;
+  isAppInstalled: boolean;
+  onInstallApp: () => void;
 }
 
 export function DiscoverView({
@@ -44,8 +46,10 @@ export function DiscoverView({
   onOpenMobileMenu,
   onOpenStudio,
   onShowMoMoInfo,
+  isAppInstalled,
+  onInstallApp,
 }: DiscoverViewProps) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const songs = tracks.filter((tItem) => tItem.kind === 'song');
   const beats = tracks.filter((tItem) => tItem.kind === 'beat');
 
@@ -110,8 +114,18 @@ export function DiscoverView({
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
           <LanguageToggle variant="light" />
+          {!isAppInstalled && (
+            <button
+              type="button"
+              onClick={onInstallApp}
+              className="inline-flex items-center gap-1.5 rounded-md bg-studio-black text-white px-3 py-2 font-label text-label-sm hover:bg-studio-red transition-colors whitespace-nowrap shrink-0"
+            >
+              <Download className="w-3.5 h-3.5 shrink-0" />
+              <span>{lang === 'fr' ? 'Installer' : 'Install App'}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onShowMoMoInfo}

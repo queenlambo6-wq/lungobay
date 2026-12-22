@@ -13,6 +13,8 @@ import {
   CheckCircle2,
   Loader2,
   Radio,
+  Download,
+  Smartphone,
 } from 'lucide-react';
 import {
   AppView,
@@ -44,13 +46,22 @@ import { CheckoutView } from './components/CheckoutView';
 import { ArtistStudioView } from './components/ArtistStudioView';
 import { ArtistsView, ChartsView, LibraryView } from './components/SecondaryViews';
 import { AuthModal } from './components/AuthModal';
+import { InstallAppModal } from './components/InstallAppModal';
+import { usePwaInstall } from './hooks/usePwaInstall';
 import { LanguageToggle, useI18n } from './i18n';
 import { api } from './api/client';
 
 export default function App() {
   const { t, lang } = useI18n();
 
-  const [view, setView] = useState<AppView>('discover');
+  const [view, setView] = useState<AppView>(() => {
+    if (typeof window === 'undefined') return 'discover';
+    const v = new URLSearchParams(window.location.search).get('view');
+    if (v === 'beats' || v === 'charts' || v === 'library' || v === 'artists' || v === 'studio') {
+      return v;
+    }
+    return 'discover';
+  });
   const [studioInitialTab, setStudioInitialTab] = useState<StudioTab>('overview');
   const [studioUploadKind, setStudioUploadKind] = useState<CatalogItemKind>('song');
 
@@ -83,12 +94,32 @@ export default function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
   const [momoInfoOpen, setMomoInfoOpen] = useState<boolean>(false);
   const [authModalOpen, setAuthModalOpen] = useState<boolean>(false);
+  const [installModalOpen, setInstallModalOpen] = useState<boolean>(false);
   const [globalNotice, setGlobalNotice] = useState<string>('');
+
+  const pwa = usePwaInstall();
 
   const showGlobalNotice = useCallback((msg: string) => {
     setGlobalNotice(msg);
     window.setTimeout(() => setGlobalNotice(''), 6000);
   }, []);
+
+  const handleInstallAppClick = useCallback(async () => {
+    setMobileMenuOpen(false);
+    if (pwa.canPromptNatively) {
+      const outcome = await pwa.triggerInstall();
+      if (outcome === 'accepted') {
+        showGlobalNotice(
+          lang === 'fr'
+            ? 'Lungobay installé sur votre appareil !'
+            : 'Lungobay installed on your device!'
+        );
+        return;
+      }
+      if (outcome === 'dismissed') return;
+    }
+    setInstallModalOpen(true);
+  }, [pwa, lang, showGlobalNotice]);
 
   const refreshBootstrap = useCallback(async () => {
     try {
@@ -481,6 +512,18 @@ export default function App() {
           <LanguageToggle variant="dark" />
         </div>
 
+        {/* One-Click Install App Button */}
+        {!pwa.isInstalled && (
+          <button
+            type="button"
+            onClick={() => void handleInstallAppClick()}
+            className="w-full rounded-md bg-white text-studio-black px-3.5 py-2.5 flex items-center justify-center gap-2 font-label text-label-sm hover:bg-studio-red hover:text-white transition-colors"
+          >
+            <Download className="w-4 h-4 shrink-0" />
+            <span>{lang === 'fr' ? 'Installer l’app Lungobay' : 'Install Lungobay App'}</span>
+          </button>
+        )}
+
         {/* Creator & Producer Studio Switch Card */}
         <button
           type="button"
@@ -504,6 +547,42 @@ export default function App() {
         <div className="bg-studio-black text-white px-4 py-2.5 text-center border-b border-studio-border flex items-center justify-center gap-2 font-label text-label-sm">
           <CheckCircle2 className="w-4 h-4 text-studio-red shrink-0" />
           <span>{globalNotice}</span>
+        </div>
+      )}
+
+      {/* Dismissible Direct Website Install Banner (Mobile & Tablet) */}
+      {pwa.showBanner && (
+        <div className="lg:hidden bg-studio-black text-white border-b border-studio-border px-4 py-2.5 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-md bg-studio-red text-white flex items-center justify-center shrink-0">
+              <Smartphone className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <p className="font-label text-label-sm text-white truncate">
+                {lang === 'fr' ? 'Installez l’app Lungobay' : 'Get the Lungobay App'}
+              </p>
+              <p className="font-body text-[11px] text-studio-muted truncate">
+                {lang === 'fr' ? 'Accès rapide · Sans Play Store' : '1-tap home screen · No store needed'}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => void handleInstallAppClick()}
+              className="rounded-md bg-studio-red text-white px-3 py-1.5 font-label text-label-sm hover:bg-studio-red-hover transition-colors whitespace-nowrap"
+            >
+              {lang === 'fr' ? 'Installer' : 'Install'}
+            </button>
+            <button
+              type="button"
+              aria-label="Dismiss install banner"
+              onClick={pwa.dismissBanner}
+              className="w-7 h-7 rounded-md hover:bg-studio-elevated flex items-center justify-center text-studio-muted hover:text-white"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
       )}
 
@@ -554,6 +633,8 @@ export default function App() {
                 onOpenMobileMenu={() => setMobileMenuOpen(true)}
                 onOpenStudio={() => openStudio('overview', 'song')}
                 onShowMoMoInfo={() => setMomoInfoOpen(true)}
+                isAppInstalled={pwa.isInstalled}
+                onInstallApp={() => void handleInstallAppClick()}
               />
             )}
 
@@ -662,6 +743,27 @@ export default function App() {
         onAuthenticated={(u) => {
           setUser(u);
           void refreshBootstrap();
+        }}
+      />
+
+      {/* Direct Website PWA Install Modal */}
+      <InstallAppModal
+        open={installModalOpen}
+        isIos={pwa.isIos}
+        isInstalled={pwa.isInstalled}
+        canPromptNatively={pwa.canPromptNatively}
+        installing={pwa.installing}
+        onClose={() => setInstallModalOpen(false)}
+        onNativeInstall={async () => {
+          const outcome = await pwa.triggerInstall();
+          if (outcome === 'accepted') {
+            setInstallModalOpen(false);
+            showGlobalNotice(
+              lang === 'fr'
+                ? 'Lungobay installé sur votre appareil !'
+                : 'Lungobay installed on your device!'
+            );
+          }
         }}
       />
 

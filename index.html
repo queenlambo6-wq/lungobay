@@ -2,20 +2,43 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Lungobay — Cameroon Music Discovery &amp; MoMo Studio</title>
-    <meta name="description" content="Cameroon music discovery, lossless streaming, instant Mobile Money checkout, and artist payout studio." />
+    <meta
+      name="description"
+      content="Cameroon music discovery, lossless streaming, Fapshi Mobile Money checkout, and artist payout studio."
+    />
+    <meta name="theme-color" content="#0B0B0D" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Lungobay" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
+    <link rel="icon" type="image/svg+xml" href="/icons/icon.svg" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png" />
     <meta property="og:title" content="Lungobay — Cameroon Music Discovery &amp; MoMo Studio" />
-    <meta property="og:description" content="Cameroon music discovery, lossless streaming, instant Mobile Money checkout, and artist payout studio." />
+    <meta
+      property="og:description"
+      content="Cameroon music discovery, lossless streaming, Fapshi Mobile Money checkout, and artist payout studio."
+    />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@500;600&family=Manrope:wght@400;500;600;700&family=Outfit:wght@500;600;700&display=swap" rel="stylesheet" />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@500;600&family=Manrope:wght@400;500;600;700&family=Outfit:wght@500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <script>
+      window.addEventListener('beforeinstallprompt', function (e) {
+        e.preventDefault();
+        window.__lungobayDeferredPrompt = e;
+      });
+    </script>
   </head>
   <body class="bg-light-surface text-light-on-surface font-body antialiased">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
-
