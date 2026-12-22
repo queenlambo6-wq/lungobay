@@ -1,0 +1,561 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lungobay — Discovery &amp; Streaming Home</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="28ca4be173c29e1f===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'accent': '#0F766E',
+        'success': '#006A63',
+        'warning': '#B45309',
+        'light-primary': '#840021',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#A81C34',
+        'light-on-primary-container': '#FFBBBD',
+        'light-secondary': '#006A63',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#99EFE5',
+        'light-on-secondary-container': '#006F67',
+        'light-tertiary': '#004843',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#00625B',
+        'light-on-tertiary-container': '#8FDBD1',
+        'light-error': '#BA1A1A',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FFDAD6',
+        'light-on-error-container': '#93000A',
+        'light-background': '#FFF8F7',
+        'light-on-background': '#261818',
+        'light-surface': '#FFF8F7',
+        'light-surface-dim': '#EED4D4',
+        'light-surface-bright': '#FFF8F7',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#FFF0F0',
+        'light-surface-container': '#FFE9E8',
+        'light-surface-container-high': '#FCE2E2',
+        'light-surface-container-highest': '#F6DCDC',
+        'light-on-surface': '#261818',
+        'light-surface-variant': '#FEDADA',
+        'light-on-surface-variant': '#594141',
+        'light-outline': '#8D7070',
+        'light-outline-variant': '#E1BEBE',
+        'light-inverse-surface': '#3C2C2D',
+        'light-inverse-on-surface': '#FFEDEC',
+        'light-inverse-primary': '#FFB3B5',
+        'dark-primary': '#FFB3B5',
+        'dark-on-primary': '#680018',
+        'dark-primary-container': '#A81C34',
+        'dark-on-primary-container': '#FFBBBD',
+        'dark-secondary': '#80D5CB',
+        'dark-on-secondary': '#003733',
+        'dark-secondary-container': '#007068',
+        'dark-on-secondary-container': '#9AF0E5',
+        'dark-tertiary': '#88D4CB',
+        'dark-on-tertiary': '#003733',
+        'dark-tertiary-container': '#00625B',
+        'dark-on-tertiary-container': '#8FDBD1',
+        'dark-error': '#FFB4AB',
+        'dark-on-error': '#690005',
+        'dark-error-container': '#93000A',
+        'dark-on-error-container': '#FFDAD6',
+        'dark-background': '#1D1010',
+        'dark-on-background': '#F6DCDC',
+        'dark-surface': '#1D1010',
+        'dark-surface-dim': '#1D1010',
+        'dark-surface-bright': '#463535',
+        'dark-surface-container-lowest': '#170B0B',
+        'dark-surface-container-low': '#261818',
+        'dark-surface-container': '#2A1C1C',
+        'dark-surface-container-high': '#352626',
+        'dark-surface-container-highest': '#413131',
+        'dark-on-surface': '#F6DCDC',
+        'dark-surface-variant': '#594141',
+        'dark-on-surface-variant': '#E1BEBE',
+        'dark-outline': '#A8898A',
+        'dark-outline-variant': '#594141',
+        'dark-inverse-surface': '#F6DCDC',
+        'dark-inverse-on-surface': '#3C2C2D',
+        'dark-inverse-primary': '#B3253B',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '48px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Outfit"', 'sans-serif'],
+        'headline': ['"Outfit"', 'sans-serif'],
+        'title': ['"Manrope"', 'sans-serif'],
+        'body': ['"Manrope"', 'sans-serif'],
+        'label': ['"Manrope"', 'sans-serif'],
+        'mono': ['"Fira Code"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['44px', { lineHeight: '50px', letterSpacing: '-0.75px', fontWeight: '700' }],
+        'display-lg-mobile': ['32px', { lineHeight: '38px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'headline-lg': ['32px', { lineHeight: '38px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'headline-md': ['24px', { lineHeight: '30px', letterSpacing: '-0.25px', fontWeight: '600' }],
+        'title-lg': ['20px', { lineHeight: '26px', letterSpacing: '-0.1px', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '18px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.25px', fontWeight: '600' }],
+        'mono-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '240ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-light-surface text-light-on-surface font-body">
+  <div class="min-h-screen flex flex-col">
+    <div class="flex-1 grid grid-cols-1 lg:grid-cols-[240px_1fr_320px]">
+
+      <!-- Left Navigation Rail -->
+      <aside class="min-h-screen bg-light-surface-container-lowest border-r border-light-outline-variant p-gutter-lg flex flex-col justify-between gap-gutter-lg">
+        <div class="flex flex-col gap-gutter-xl">
+          <!-- Brand Mark -->
+          <div class="flex items-center gap-gutter-sm">
+            <div class="w-9 h-9 rounded-full bg-light-primary text-light-on-primary flex items-center justify-center shrink-0">
+              <span class="material-symbols-outlined text-[20px]" style="font-variation-settings: &#39;FILL&#39; 1;">graphic_eq</span>
+            </div>
+            <div>
+              <span data-design-text-token="title-lg" class="font-headline text-title-lg text-light-on-surface tracking-tight block">Lungobay</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant block">Cameroon Studio</span>
+            </div>
+          </div>
+
+          <!-- Primary Nav -->
+          <nav aria-label="Main navigation" class="flex flex-col gap-gutter-xs">
+            <a href="#discover" class="flex items-center gap-gutter-md px-4 py-2.5 rounded-full bg-light-primary text-light-on-primary font-label text-label-lg">
+              <span class="material-symbols-outlined text-[20px]" style="font-variation-settings: &#39;FILL&#39; 1;">explore</span>
+              <span data-design-text-token="label-lg">Discover</span>
+            </a>
+            <a href="#charts" class="flex items-center gap-gutter-md px-4 py-2.5 rounded-full text-light-on-surface-variant hover:bg-light-surface-container-low hover:text-light-on-surface transition-colors duration-state-change font-label text-label-lg">
+              <span class="material-symbols-outlined text-[20px]">trending_up</span>
+              <span data-design-text-token="label-lg">Cameroon Charts</span>
+            </a>
+            <a href="#library" class="flex items-center gap-gutter-md px-4 py-2.5 rounded-full text-light-on-surface-variant hover:bg-light-surface-container-low hover:text-light-on-surface transition-colors duration-state-change font-label text-label-lg">
+              <span class="material-symbols-outlined text-[20px]">library_music</span>
+              <span data-design-text-token="label-lg">Purchased Music</span>
+            </a>
+            <a href="#artists" class="flex items-center gap-gutter-md px-4 py-2.5 rounded-full text-light-on-surface-variant hover:bg-light-surface-container-low hover:text-light-on-surface transition-colors duration-state-change font-label text-label-lg">
+              <span class="material-symbols-outlined text-[20px]">mic</span>
+              <span data-design-text-token="label-lg">Artists</span>
+            </a>
+          </nav>
+        </div>
+
+        <!-- Artist Studio Switch Card -->
+        <div role="button" tabindex="0" data-component-id="card-interactive-2" data-component-type="card" data-component-variant="interactive" class="rounded-lg bg-light-surface-container-low border border-light-outline-variant p-gutter-md flex flex-col gap-gutter-sm hover:bg-light-surface-container transition-colors duration-state-change cursor-pointer">
+          <div class="flex items-center justify-between">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-secondary">Creator Mode</span>
+            <span class="material-symbols-outlined text-light-primary text-[18px]">arrow_forward</span>
+          </div>
+          <p data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">Artist Studio</p>
+          <p data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant">Sell tracks and cash out via MoMo</p>
+        </div>
+      </aside>
+
+      <!-- Main Discovery Feed -->
+      <main class="p-gutter-lg lg:p-gutter-xl pb-28 flex flex-col gap-gutter-xl min-w-0">
+        <!-- Top Search & Mode Header -->
+        <header class="flex flex-wrap items-center justify-between gap-gutter-md">
+          <div class="relative flex-1 max-w-md">
+            <span class="material-symbols-outlined text-light-on-surface-variant text-[20px] absolute left-4 top-1/2 -translate-y-1/2">search</span>
+            <input type="search" aria-label="Search artists, tracks, or cities" placeholder="Search Makossa, Afrobeats, Douala artists..." class="w-full rounded-full bg-light-surface-container-lowest border border-light-outline-variant pl-11 pr-4 py-2.5 font-body text-body-md text-light-on-surface placeholder:text-light-on-surface-variant focus:outline-none focus:ring-2 focus:ring-light-primary focus:border-light-primary">
+          </div>
+          <div class="flex items-center gap-gutter-md">
+            <!-- COMPONENT: chip-with-icon -->
+            <button data-component-id="chip-with-icon" data-component-type="chip" data-component-variant="with-icon" type="button" class="inline-flex items-center gap-1.5 rounded-full bg-light-secondary-container text-light-on-secondary-container px-3.5 py-1.5 font-label text-label-sm">
+              <span class="material-symbols-outlined text-[16px]" aria-hidden="true" style="font-variation-settings: &#39;FILL&#39; 1;">verified</span>
+              <span data-design-text-token="label-sm">MoMo Direct Pay</span>
+            </button>
+            <img src="https://lh3.googleusercontent.com/aida/ALJJyrAFzhGJb2-t9yzej4aQi38QJRgNSL4qCYaauvfaU3w9gCELp-FsWh1Jho3mt9rZKPDeELRVWHlgH0QeMfiNEcPPir4G7siEe5tpuQMnUJBURbxzRqvvFP8rjNly5alueRFQP0tNyI65ApFS6KiBvVBrD5uTVP7KMTxipXop9S_v3dR4oO7pGx2J5AwLJRPzmie7nYgEGQhtGyf12-ffgYyhFABUv0OfKtCZbhMWoo6yNOaYzoRhC8RUV_A" alt="Listener profile avatar" class="w-10 h-10 rounded-full object-cover border border-light-outline-variant" data-stitch-original-src="7e5cd4115b0fe6f0===../../images/avatar_kmer_soul.jpg">
+          </div>
+        </header>
+
+        <!-- Featured Release Hero -->
+        <section aria-labelledby="featured-release-title" class="rounded-xl bg-light-surface-container-lowest border border-light-outline-variant p-gutter-lg grid grid-cols-1 md:grid-cols-[220px_1fr] gap-gutter-lg items-center">
+          <img src="https://lh3.googleusercontent.com/aida/ALJJyrDWOjtP8wi1ix8KaLVGata_7o0fuxrQ5_G3uW7yxO9U4wq6W-cWeDGAV4aow9EhXjHQibwNd27RTH9zJ5uoJgXm4fP0dhLt5CtrQdwT2u6qNzeoXtq52Rt3x9o0so4BS_vlCFxHegEVGo-YBB8pFLNhHB3-orxGPpYI8BjTt5-LtC0N97Kfm_vMbrbXBA1l86U_STMWIiDOS9xCpi23yKiNurVF4PBlsy-bmBFBXKPadukBaoOpd8_dwNym" alt="Wouri River Echoes album cover" class="w-full aspect-square rounded-lg object-cover border border-light-outline-variant" data-stitch-original-src="8fcdab3f915211a0===../../images/cover_wouri_echoes.jpg">
+          <div class="flex flex-col gap-gutter-md min-w-0">
+            <div class="flex flex-wrap items-center gap-gutter-sm">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-secondary-container bg-light-secondary-container px-3 py-1 rounded-full">Featured Release</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">Douala · Makossa Fusion</span>
+            </div>
+            <div>
+              <h1 id="featured-release-title" data-design-text-token="display-lg" class="font-display text-display-lg text-light-on-surface text-balance">
+                Wouri River Echoes
+              </h1>
+              <p data-design-text-token="body-lg" class="font-body text-body-lg text-light-on-surface-variant mt-1">
+                Kmer Soul · 5-track lossless EP
+              </p>
+            </div>
+            <div class="flex flex-wrap items-center gap-gutter-md pt-gutter-xs">
+              <!-- COMPONENT: button-with-icon -->
+              <button id="hero-play-btn" data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" onclick="selectTrack(&#39;Wouri River Echoes&#39;, &#39;Kmer Soul&#39;, &#39;../../images/cover_wouri_echoes.jpg&#39;, &#39;03:48&#39;, &#39;500 XAF&#39;)" class="inline-flex items-center justify-center gap-2 rounded-full bg-light-primary text-light-on-primary px-6 py-3 font-label text-label-lg transition-colors duration-state-change ease-state-change hover:bg-light-primary-container focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary focus-visible:ring-offset-2">
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true" style="font-variation-settings: &#39;FILL&#39; 1;">play_arrow</span>
+                <span data-design-text-token="label-lg">Play release</span>
+              </button>
+              <!-- COMPONENT: button-secondary -->
+              <button data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" onclick="openBuyModal(&#39;Wouri River Echoes (EP)&#39;, &#39;Kmer Soul&#39;, &#39;1,500 XAF&#39;)" class="inline-flex items-center justify-center gap-2 rounded-full bg-light-secondary text-light-on-secondary px-5 py-3 font-label text-label-lg transition-colors duration-state-change ease-state-change hover:bg-light-tertiary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-secondary focus-visible:ring-offset-2">
+                <span data-design-text-token="label-lg">Buy EP · 1,500 XAF</span>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Genre & City Filter Chips -->
+        <section aria-label="Genre filters" class="flex flex-wrap items-center gap-gutter-sm">
+          <button data-component-id="chip-filter-selected" data-component-type="chip" data-component-variant="filter" aria-pressed="true" type="button" onclick="filterGenre(this, &#39;all&#39;)" class="genre-chip inline-flex items-center justify-center rounded-full bg-light-primary text-light-on-primary px-4 py-1.5 font-label text-label-sm transition-colors duration-state-change">
+            <span data-design-text-token="label-sm">All Releases</span>
+          </button>
+          <button data-component-id="chip-action" data-component-type="chip" data-component-variant="action" type="button" onclick="filterGenre(this, &#39;afropop&#39;)" class="genre-chip inline-flex items-center justify-center rounded-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface px-4 py-1.5 font-label text-label-sm hover:bg-light-surface-container-low transition-colors duration-state-change">
+            <span data-design-text-token="label-sm">Afropop</span>
+          </button>
+          <button data-component-id="chip-action" data-component-type="chip" data-component-variant="action" type="button" onclick="filterGenre(this, &#39;makossa&#39;)" class="genre-chip inline-flex items-center justify-center rounded-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface px-4 py-1.5 font-label text-label-sm hover:bg-light-surface-container-low transition-colors duration-state-change">
+            <span data-design-text-token="label-sm">Makossa</span>
+          </button>
+          <button data-component-id="chip-action" data-component-type="chip" data-component-variant="action" type="button" onclick="filterGenre(this, &#39;bikutsi&#39;)" class="genre-chip inline-flex items-center justify-center rounded-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface px-4 py-1.5 font-label text-label-sm hover:bg-light-surface-container-low transition-colors duration-state-change">
+            <span data-design-text-token="label-sm">Bikutsi</span>
+          </button>
+          <button data-component-id="chip-action" data-component-type="chip" data-component-variant="action" type="button" onclick="filterGenre(this, &#39;mbole&#39;)" class="genre-chip inline-flex items-center justify-center rounded-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface px-4 py-1.5 font-label text-label-sm hover:bg-light-surface-container-low transition-colors duration-state-change">
+            <span data-design-text-token="label-sm">Mbole</span>
+          </button>
+        </section>
+
+        <!-- Fresh Releases Grid -->
+        <section aria-labelledby="fresh-releases-heading" class="flex flex-col gap-gutter-md">
+          <div class="flex items-center justify-between">
+            <h2 id="fresh-releases-heading" data-design-text-token="headline-md" class="font-headline text-headline-md text-light-on-surface">
+              Fresh from Cameroon
+            </h2>
+            <a href="#all-releases" data-design-text-token="label-lg" class="font-label text-label-lg text-light-primary hover:underline">
+              See all
+            </a>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-gutter-md items-stretch">
+            <!-- Card 1 -->
+            <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" data-genre="afropop" class="release-card h-full rounded-lg bg-light-surface-container-lowest border border-light-outline-variant p-gutter-md flex flex-col justify-between gap-gutter-sm">
+              <div class="flex flex-col gap-gutter-sm">
+                <div class="relative">
+                  <img src="https://lh3.googleusercontent.com/aida/ALJJyrDIAvi4c60-pO-rr-QjRCam2-UI6AQyw6ANuQEtUsvCVlQRBI-sxsCCSwGSIf-KQBSurJ0HV0RDlAyKT-43FPnZ5FR80WjF6J3MsWdgihh28hLcVy2Xh0b_mmGao2IlQGWMaSycEchUw5y_ZqvY6zJvPzETLUAViTPTenRsAyGn3vIq98cve1GrDhHJuldOXppeFaDvJoFjQyZKuMhdpoj7iw4XVGZr7sOU9aXgdW-9Z3ZYpHgnvIjx" alt="Buea Mist cover art" class="w-full aspect-square rounded-md object-cover" data-stitch-original-src="fefd5880c211bb28===../../images/cover_buea_mist.jpg">
+                  <button type="button" aria-label="Play Buea Mist" onclick="selectTrack(&#39;Buea Mist&#39;, &#39;Nadia Nkeng&#39;, &#39;../../images/cover_buea_mist.jpg&#39;, &#39;03:42&#39;, &#39;500 XAF&#39;)" class="absolute bottom-3 right-3 w-10 h-10 rounded-full bg-light-primary text-light-on-primary flex items-center justify-center shadow-md hover:scale-105 transition-transform duration-state-change">
+                    <span class="material-symbols-outlined text-[20px]" style="font-variation-settings: &#39;FILL&#39; 1;">play_arrow</span>
+                  </button>
+                </div>
+                <header class="flex flex-col gap-gutter-xs">
+                  <h3 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">Buea Mist</h3>
+                  <p data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant">Nadia Nkeng · Buea</p>
+                </header>
+              </div>
+              <div class="flex items-center justify-between pt-gutter-xs border-t border-light-outline-variant">
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-secondary tabular-nums">500 XAF</span>
+                <button type="button" onclick="openBuyModal(&#39;Buea Mist&#39;, &#39;Nadia Nkeng&#39;, &#39;500 XAF&#39;)" class="rounded-full bg-light-surface-container-low hover:bg-light-secondary-container text-light-on-surface hover:text-light-on-secondary-container px-3 py-1 font-label text-label-sm transition-colors duration-state-change">
+                  <span data-design-text-token="label-sm">Buy track</span>
+                </button>
+              </div>
+            </article>
+
+            <!-- Card 2 -->
+            <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" data-genre="bikutsi" class="release-card h-full rounded-lg bg-light-surface-container-lowest border border-light-outline-variant p-gutter-md flex flex-col justify-between gap-gutter-sm">
+              <div class="flex flex-col gap-gutter-sm">
+                <div class="relative">
+                  <img src="https://lh3.googleusercontent.com/aida/ALJJyrDQ0038xY9fkIq7sFNVIlla_USmLQ8sKMCtFDcc6_5z2NkxCj0YhtAMr6ehHl241RaJF61EaDhx5akio3eUYDoNM_fBuVWsl92oD3u1z0wrmbyANSqwjuJRUuvSX6SbHxcD3y_xyT3Yf2lo8QjzEuLL6HAz-DNp7VYkQjUYV11tFk1Kg733irRDHjyr4pXOiNrYJs6ZYCHUy9vw1uvxABc2QPXqDqNHPNopK94Y3qVlm3b1VjRcvt7mABLvrG-N" alt="Yaoundé Nights cover art" class="w-full aspect-square rounded-md object-cover" data-stitch-original-src="7e4d33c2cad86962===../../images/cover_yaounde_nights.jpg">
+                  <button type="button" aria-label="Play Yaoundé Nights" onclick="selectTrack(&#39;Yaoundé Nights&#39;, &#39;Tchamassi Collective&#39;, &#39;../../images/cover_yaounde_nights.jpg&#39;, &#39;04:15&#39;, &#39;1,000 XAF&#39;)" class="absolute bottom-3 right-3 w-10 h-10 rounded-full bg-light-primary text-light-on-primary flex items-center justify-center shadow-md hover:scale-105 transition-transform duration-state-change">
+                    <span class="material-symbols-outlined text-[20px]" style="font-variation-settings: &#39;FILL&#39; 1;">play_arrow</span>
+                  </button>
+                </div>
+                <header class="flex flex-col gap-gutter-xs">
+                  <h3 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">Yaoundé Nights</h3>
+                  <p data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant">Tchamassi Collective · Yaoundé</p>
+                </header>
+              </div>
+              <div class="flex items-center justify-between pt-gutter-xs border-t border-light-outline-variant">
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-secondary tabular-nums">1,000 XAF</span>
+                <button type="button" onclick="openBuyModal(&#39;Yaoundé Nights&#39;, &#39;Tchamassi Collective&#39;, &#39;1,000 XAF&#39;)" class="rounded-full bg-light-surface-container-low hover:bg-light-secondary-container text-light-on-surface hover:text-light-on-secondary-container px-3 py-1 font-label text-label-sm transition-colors duration-state-change">
+                  <span data-design-text-token="label-sm">Buy track</span>
+                </button>
+              </div>
+            </article>
+
+            <!-- Card 3 -->
+            <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" data-genre="makossa" class="release-card h-full rounded-lg bg-light-surface-container-lowest border border-light-outline-variant p-gutter-md flex flex-col justify-between gap-gutter-sm">
+              <div class="flex flex-col gap-gutter-sm">
+                <div class="relative">
+                  <img src="https://lh3.googleusercontent.com/aida/ALJJyrCxvv8OG5ZLpPZmHp6DQAJRFvhjd8Gq_YWnBuaOkr1V1qhNgWdDZ-xblNn63C0k9cl9olZA3FhdX7Zjr9U6TsZwba96WfUaycVxCm7R921DP71jy62FfpSyUbsU_c1zBcsTplBYg_A368j3FQ4FMWodU7zilVTy7jFfBAvkEGC7HO40mIGYZ1fPB8HWjzLkmfzKbh-CjnTeS9FP7kmVBfXkT5LjSzg8sZ8VaFittrIgZ1636oTEO6vSuQ" alt="Kribi Sun cover art" class="w-full aspect-square rounded-md object-cover" data-stitch-original-src="ba52a1d168f52698===../../images/cover_kribi_sun.jpg">
+                  <button type="button" aria-label="Play Kribi Sun" onclick="selectTrack(&#39;Kribi Sun&#39;, &#39;Junior Milla&#39;, &#39;../../images/cover_kribi_sun.jpg&#39;, &#39;03:19&#39;, &#39;500 XAF&#39;)" class="absolute bottom-3 right-3 w-10 h-10 rounded-full bg-light-primary text-light-on-primary flex items-center justify-center shadow-md hover:scale-105 transition-transform duration-state-change">
+                    <span class="material-symbols-outlined text-[20px]" style="font-variation-settings: &#39;FILL&#39; 1;">play_arrow</span>
+                  </button>
+                </div>
+                <header class="flex flex-col gap-gutter-xs">
+                  <h3 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">Kribi Sun</h3>
+                  <p data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant">Junior Milla · Kribi</p>
+                </header>
+              </div>
+              <div class="flex items-center justify-between pt-gutter-xs border-t border-light-outline-variant">
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-secondary tabular-nums">500 XAF</span>
+                <button type="button" onclick="openBuyModal(&#39;Kribi Sun&#39;, &#39;Junior Milla&#39;, &#39;500 XAF&#39;)" class="rounded-full bg-light-surface-container-low hover:bg-light-secondary-container text-light-on-surface hover:text-light-on-secondary-container px-3 py-1 font-label text-label-sm transition-colors duration-state-change">
+                  <span data-design-text-token="label-sm">Buy track</span>
+                </button>
+              </div>
+            </article>
+          </div>
+        </section>
+      </main>
+
+      <!-- Right Sidebar: Live Cameroon Top 5 Chart -->
+      <aside class="min-h-screen bg-light-surface-container-low border-l border-light-outline-variant p-gutter-lg pb-28 flex flex-col gap-gutter-lg">
+        <div class="flex items-center justify-between">
+          <h2 data-design-text-token="title-lg" class="font-headline text-title-lg text-light-on-surface">Cameroon Top 5</h2>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">Updated hourly</span>
+        </div>
+
+        <ol class="flex flex-col gap-gutter-sm">
+          <!-- Chart Row 1 -->
+          <li class="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant p-gutter-sm flex items-center justify-between gap-gutter-sm">
+            <div class="flex items-center gap-gutter-sm min-w-0">
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-primary tabular-nums w-5 text-center">01</span>
+              <img src="https://lh3.googleusercontent.com/aida/ALJJyrDWOjtP8wi1ix8KaLVGata_7o0fuxrQ5_G3uW7yxO9U4wq6W-cWeDGAV4aow9EhXjHQibwNd27RTH9zJ5uoJgXm4fP0dhLt5CtrQdwT2u6qNzeoXtq52Rt3x9o0so4BS_vlCFxHegEVGo-YBB8pFLNhHB3-orxGPpYI8BjTt5-LtC0N97Kfm_vMbrbXBA1l86U_STMWIiDOS9xCpi23yKiNurVF4PBlsy-bmBFBXKPadukBaoOpd8_dwNym" alt class="w-10 h-10 rounded-sm object-cover shrink-0" data-stitch-original-src="8fcdab3f915211a0===../../images/cover_wouri_echoes.jpg">
+              <div class="min-w-0">
+                <p data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface truncate">Wouri River Echoes</p>
+                <p data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant truncate">Kmer Soul</p>
+              </div>
+            </div>
+            <button type="button" onclick="openBuyModal(&#39;Wouri River Echoes&#39;, &#39;Kmer Soul&#39;, &#39;500 XAF&#39;)" class="shrink-0 rounded-full bg-light-secondary-container text-light-on-secondary-container px-3 py-1 font-mono text-mono-sm tabular-nums hover:bg-light-secondary hover:text-light-on-secondary transition-colors duration-state-change">
+              <span data-design-text-token="mono-sm">500 XAF</span>
+            </button>
+          </li>
+
+          <!-- Chart Row 2 -->
+          <li class="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant p-gutter-sm flex items-center justify-between gap-gutter-sm">
+            <div class="flex items-center gap-gutter-sm min-w-0">
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums w-5 text-center">02</span>
+              <img src="https://lh3.googleusercontent.com/aida/ALJJyrDIAvi4c60-pO-rr-QjRCam2-UI6AQyw6ANuQEtUsvCVlQRBI-sxsCCSwGSIf-KQBSurJ0HV0RDlAyKT-43FPnZ5FR80WjF6J3MsWdgihh28hLcVy2Xh0b_mmGao2IlQGWMaSycEchUw5y_ZqvY6zJvPzETLUAViTPTenRsAyGn3vIq98cve1GrDhHJuldOXppeFaDvJoFjQyZKuMhdpoj7iw4XVGZr7sOU9aXgdW-9Z3ZYpHgnvIjx" alt class="w-10 h-10 rounded-sm object-cover shrink-0" data-stitch-original-src="fefd5880c211bb28===../../images/cover_buea_mist.jpg">
+              <div class="min-w-0">
+                <p data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface truncate">Buea Mist</p>
+                <p data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant truncate">Nadia Nkeng</p>
+              </div>
+            </div>
+            <button type="button" onclick="openBuyModal(&#39;Buea Mist&#39;, &#39;Nadia Nkeng&#39;, &#39;500 XAF&#39;)" class="shrink-0 rounded-full bg-light-secondary-container text-light-on-secondary-container px-3 py-1 font-mono text-mono-sm tabular-nums hover:bg-light-secondary hover:text-light-on-secondary transition-colors duration-state-change">
+              <span data-design-text-token="mono-sm">500 XAF</span>
+            </button>
+          </li>
+
+          <!-- Chart Row 3 -->
+          <li class="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant p-gutter-sm flex items-center justify-between gap-gutter-sm">
+            <div class="flex items-center gap-gutter-sm min-w-0">
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums w-5 text-center">03</span>
+              <img src="https://lh3.googleusercontent.com/aida/ALJJyrDQ0038xY9fkIq7sFNVIlla_USmLQ8sKMCtFDcc6_5z2NkxCj0YhtAMr6ehHl241RaJF61EaDhx5akio3eUYDoNM_fBuVWsl92oD3u1z0wrmbyANSqwjuJRUuvSX6SbHxcD3y_xyT3Yf2lo8QjzEuLL6HAz-DNp7VYkQjUYV11tFk1Kg733irRDHjyr4pXOiNrYJs6ZYCHUy9vw1uvxABc2QPXqDqNHPNopK94Y3qVlm3b1VjRcvt7mABLvrG-N" alt class="w-10 h-10 rounded-sm object-cover shrink-0" data-stitch-original-src="7e4d33c2cad86962===../../images/cover_yaounde_nights.jpg">
+              <div class="min-w-0">
+                <p data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface truncate">Yaoundé Nights</p>
+                <p data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant truncate">Tchamassi</p>
+              </div>
+            </div>
+            <button type="button" onclick="openBuyModal(&#39;Yaoundé Nights&#39;, &#39;Tchamassi Collective&#39;, &#39;1,000 XAF&#39;)" class="shrink-0 rounded-full bg-light-secondary-container text-light-on-secondary-container px-3 py-1 font-mono text-mono-sm tabular-nums hover:bg-light-secondary hover:text-light-on-secondary transition-colors duration-state-change">
+              <span data-design-text-token="mono-sm">1,000 XAF</span>
+            </button>
+          </li>
+
+          <!-- Chart Row 4 -->
+          <li class="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant p-gutter-sm flex items-center justify-between gap-gutter-sm">
+            <div class="flex items-center gap-gutter-sm min-w-0">
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums w-5 text-center">04</span>
+              <img src="https://lh3.googleusercontent.com/aida/ALJJyrCxvv8OG5ZLpPZmHp6DQAJRFvhjd8Gq_YWnBuaOkr1V1qhNgWdDZ-xblNn63C0k9cl9olZA3FhdX7Zjr9U6TsZwba96WfUaycVxCm7R921DP71jy62FfpSyUbsU_c1zBcsTplBYg_A368j3FQ4FMWodU7zilVTy7jFfBAvkEGC7HO40mIGYZ1fPB8HWjzLkmfzKbh-CjnTeS9FP7kmVBfXkT5LjSzg8sZ8VaFittrIgZ1636oTEO6vSuQ" alt class="w-10 h-10 rounded-sm object-cover shrink-0" data-stitch-original-src="ba52a1d168f52698===../../images/cover_kribi_sun.jpg">
+              <div class="min-w-0">
+                <p data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface truncate">Kribi Sun</p>
+                <p data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant truncate">Junior Milla</p>
+              </div>
+            </div>
+            <button type="button" onclick="openBuyModal(&#39;Kribi Sun&#39;, &#39;Junior Milla&#39;, &#39;500 XAF&#39;)" class="shrink-0 rounded-full bg-light-secondary-container text-light-on-secondary-container px-3 py-1 font-mono text-mono-sm tabular-nums hover:bg-light-secondary hover:text-light-on-secondary transition-colors duration-state-change">
+              <span data-design-text-token="mono-sm">500 XAF</span>
+            </button>
+          </li>
+
+          <!-- Chart Row 5 -->
+          <li class="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant p-gutter-sm flex items-center justify-between gap-gutter-sm">
+            <div class="flex items-center gap-gutter-sm min-w-0">
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums w-5 text-center">05</span>
+              <img src="https://lh3.googleusercontent.com/aida/ALJJyrDWOjtP8wi1ix8KaLVGata_7o0fuxrQ5_G3uW7yxO9U4wq6W-cWeDGAV4aow9EhXjHQibwNd27RTH9zJ5uoJgXm4fP0dhLt5CtrQdwT2u6qNzeoXtq52Rt3x9o0so4BS_vlCFxHegEVGo-YBB8pFLNhHB3-orxGPpYI8BjTt5-LtC0N97Kfm_vMbrbXBA1l86U_STMWIiDOS9xCpi23yKiNurVF4PBlsy-bmBFBXKPadukBaoOpd8_dwNym" alt class="w-10 h-10 rounded-sm object-cover shrink-0" data-stitch-original-src="8fcdab3f915211a0===../../images/cover_wouri_echoes.jpg">
+              <div class="min-w-0">
+                <p data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface truncate">Bonanjo Groove</p>
+                <p data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant truncate">Kmer Soul</p>
+              </div>
+            </div>
+            <button type="button" onclick="openBuyModal(&#39;Bonanjo Groove&#39;, &#39;Kmer Soul&#39;, &#39;500 XAF&#39;)" class="shrink-0 rounded-full bg-light-secondary-container text-light-on-secondary-container px-3 py-1 font-mono text-mono-sm tabular-nums hover:bg-light-secondary hover:text-light-on-secondary transition-colors duration-state-change">
+              <span data-design-text-token="mono-sm">500 XAF</span>
+            </button>
+          </li>
+        </ol>
+
+        <!-- Direct-to-Artist Promise Note -->
+        <div class="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant p-gutter-md flex flex-col gap-gutter-xs">
+          <div class="flex items-center gap-gutter-xs text-light-secondary">
+            <span class="material-symbols-outlined text-[18px]" style="font-variation-settings: &#39;FILL&#39; 1;">bolt</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">Instant Artist Payouts</span>
+          </div>
+          <p data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant text-pretty">
+            90% of every XAF track purchase settles directly to the artist&#39;s MTN or Orange MoMo wallet.
+          </p>
+        </div>
+      </aside>
+    </div>
+
+    <!-- Sticky Bottom Audio Player Dock -->
+    <footer class="fixed bottom-0 inset-x-0 z-30 bg-light-surface-container-lowest border-t border-light-outline-variant px-gutter-lg py-gutter-sm shadow-lg">
+      <div class="max-w-7xl mx-auto grid grid-cols-[1fr_auto_1fr] items-center gap-gutter-md">
+        <!-- Now Playing -->
+        <div class="flex items-center gap-gutter-sm min-w-0">
+          <img id="player-cover" src="https://lh3.googleusercontent.com/aida/ALJJyrDWOjtP8wi1ix8KaLVGata_7o0fuxrQ5_G3uW7yxO9U4wq6W-cWeDGAV4aow9EhXjHQibwNd27RTH9zJ5uoJgXm4fP0dhLt5CtrQdwT2u6qNzeoXtq52Rt3x9o0so4BS_vlCFxHegEVGo-YBB8pFLNhHB3-orxGPpYI8BjTt5-LtC0N97Kfm_vMbrbXBA1l86U_STMWIiDOS9xCpi23yKiNurVF4PBlsy-bmBFBXKPadukBaoOpd8_dwNym" alt="Now playing cover" class="w-12 h-12 rounded-md object-cover border border-light-outline-variant shrink-0" data-stitch-original-src="8fcdab3f915211a0===../../images/cover_wouri_echoes.jpg">
+          <div class="min-w-0">
+            <p id="player-title" data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface truncate">Wouri River Echoes</p>
+            <p id="player-artist" data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant truncate">Kmer Soul · Douala</p>
+          </div>
+        </div>
+
+        <!-- Transport Controls -->
+        <div class="flex flex-col items-center gap-1">
+          <div class="flex items-center gap-gutter-md">
+            <button type="button" aria-label="Previous track" class="text-light-on-surface-variant hover:text-light-on-surface">
+              <span class="material-symbols-outlined text-[22px]">skip_previous</span>
+            </button>
+            <button id="player-toggle-btn" data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Play or pause track" onclick="togglePlay()" class="inline-flex items-center justify-center w-10 h-10 rounded-full bg-light-primary text-light-on-primary transition-transform duration-state-change hover:scale-105">
+              <span id="player-toggle-icon" class="material-symbols-outlined text-[22px]" style="font-variation-settings: &#39;FILL&#39; 1;">pause</span>
+            </button>
+            <button type="button" aria-label="Next track" class="text-light-on-surface-variant hover:text-light-on-surface">
+              <span class="material-symbols-outlined text-[22px]">skip_next</span>
+            </button>
+          </div>
+          <div class="hidden sm:flex items-center gap-gutter-sm w-64">
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">01:24</span>
+            <div class="flex-1 h-1.5 rounded-full bg-light-surface-container-highest overflow-hidden">
+              <div class="w-2/5 h-full bg-light-primary rounded-full"></div>
+            </div>
+            <span id="player-duration" data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">03:48</span>
+          </div>
+        </div>
+
+        <!-- Quick Buy Action -->
+        <div class="flex items-center justify-end gap-gutter-sm">
+          <button id="player-buy-btn" type="button" onclick="openBuyModal(document.getElementById(&#39;player-title&#39;).textContent, document.getElementById(&#39;player-artist&#39;).textContent, &#39;500 XAF&#39;)" class="rounded-full bg-light-secondary text-light-on-secondary px-4 py-2 font-label text-label-sm hover:bg-light-tertiary transition-colors duration-state-change">
+            <span data-design-text-token="label-sm">Buy · 500 XAF</span>
+          </button>
+        </div>
+      </div>
+    </footer>
+
+    <!-- MoMo Purchase Confirmation Modal -->
+    <div id="buy-modal" hidden class="fixed inset-0 z-50 bg-light-on-surface/40 flex items-center justify-center p-gutter-md">
+      <div class="w-full max-w-md rounded-xl bg-light-surface-container-lowest border border-light-outline-variant p-gutter-lg flex flex-col gap-gutter-md shadow-xl">
+        <div class="flex items-center justify-between">
+          <h3 data-design-text-token="title-lg" class="font-headline text-title-lg text-light-on-surface">Buy with MoMo</h3>
+          <button type="button" aria-label="Close modal" onclick="closeBuyModal()" class="w-8 h-8 rounded-full hover:bg-light-surface-container-low flex items-center justify-center">
+            <span class="material-symbols-outlined text-[20px]">close</span>
+          </button>
+        </div>
+        <div class="rounded-lg bg-light-surface-container-low p-gutter-md flex items-center justify-between">
+          <div>
+            <p id="modal-track-name" data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">Wouri River Echoes</p>
+            <p id="modal-artist-name" data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant">Kmer Soul</p>
+          </div>
+          <span id="modal-price" data-design-text-token="mono-md" class="font-mono text-mono-md text-light-secondary tabular-nums">500 XAF</span>
+        </div>
+        <div class="flex flex-col gap-gutter-xs">
+          <label for="momo-phone" data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">MTN or Orange MoMo Number</label>
+          <input id="momo-phone" type="tel" value="+237 677 412 890" class="rounded-md border border-light-outline-variant bg-light-surface-container-lowest px-3 py-2 font-mono text-mono-md text-light-on-surface">
+        </div>
+        <button type="button" onclick="confirmPurchase()" class="w-full rounded-full bg-light-primary text-light-on-primary px-6 py-3 font-label text-label-lg hover:bg-light-primary-container transition-colors duration-state-change">
+          <span data-design-text-token="label-lg">Confirm MoMo Payment</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let isPlaying = true;
+    function togglePlay() {
+      isPlaying = !isPlaying;
+      document.getElementById('player-toggle-icon').textContent = isPlaying ? 'pause' : 'play_arrow';
+    }
+    function selectTrack(title, artist, cover, duration, price) {
+      document.getElementById('player-title').textContent = title;
+      document.getElementById('player-artist').textContent = artist;
+      document.getElementById('player-cover').src = cover;
+      document.getElementById('player-duration').textContent = duration;
+      document.getElementById('player-buy-btn').querySelector('span').textContent = 'Buy · ' + price;
+      isPlaying = true;
+      document.getElementById('player-toggle-icon').textContent = 'pause';
+    }
+    function filterGenre(btn, genre) {
+      document.querySelectorAll('.genre-chip').forEach((chip) => {
+        chip.className = 'genre-chip inline-flex items-center justify-center rounded-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface px-4 py-1.5 font-label text-label-sm hover:bg-light-surface-container-low transition-colors duration-state-change';
+        chip.setAttribute('aria-pressed', 'false');
+      });
+      btn.className = 'genre-chip inline-flex items-center justify-center rounded-full bg-light-primary text-light-on-primary px-4 py-1.5 font-label text-label-sm transition-colors duration-state-change';
+      btn.setAttribute('aria-pressed', 'true');
+      document.querySelectorAll('.release-card').forEach((card) => {
+        card.hidden = genre !== 'all' && card.dataset.genre !== genre;
+      });
+    }
+    function openBuyModal(track, artist, price) {
+      document.getElementById('modal-track-name').textContent = track;
+      document.getElementById('modal-artist-name').textContent = artist;
+      document.getElementById('modal-price').textContent = price;
+      document.getElementById('buy-modal').hidden = false;
+    }
+    function closeBuyModal() {
+      document.getElementById('buy-modal').hidden = true;
+    }
+    function confirmPurchase() {
+      closeBuyModal();
+    }
+  </script>
+
+
+</body></html>

@@ -1,0 +1,6 @@
+{
+  "name": "Lungobay",
+  "description": "Cameroon music discovery, lossless streaming, instant Mobile Money checkout, and artist payout studio.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

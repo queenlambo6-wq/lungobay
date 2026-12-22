@@ -1,0 +1,247 @@
+import type {
+  ArtistProfile,
+  AuthUser,
+  BeatLicenseTier,
+  CatalogItemKind,
+  FapshiGatewayStatus,
+  Genre,
+  MoMoNetwork,
+  PayoutRecord,
+  PurchaseRecord,
+  ReleaseEP,
+  Track,
+} from '../types';
+
+export class ApiError extends Error {
+  public readonly status: number;
+  public readonly code?: string;
+  public readonly details?: unknown;
+
+  constructor(message: string, status: number, code?: string, details?: unknown) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+    this.details = details;
+  }
+}
+
+async function apiRequest<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    credentials: 'include',
+    ...init,
+    headers:
+      init?.body instanceof FormData
+        ? init.headers
+        : {
+            'Content-Type': 'application/json',
+            ...(init?.headers || {}),
+          },
+  });
+
+  const text = await res.text();
+  let data: Record<string, unknown> = {};
+  try {
+    data = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+  } catch {
+    data = { error: text || `HTTP ${res.status}` };
+  }
+
+  if (!res.ok) {
+    throw new ApiError(
+      typeof data.error === 'string' ? data.error : `Request failed (${res.status})`,
+      res.status,
+      typeof data.code === 'string' ? data.code : undefined,
+      data.details
+    );
+  }
+  return data as T;
+}
+
+export interface BootstrapPayload {
+  user: AuthUser | null;
+  tracks: Track[];
+  featuredEp: ReleaseEP;
+  artists: ArtistProfile[];
+  purchasedTrackIds: string[];
+  purchases: PurchaseRecord[];
+  payouts: PayoutRecord[];
+  fapshi: FapshiGatewayStatus;
+}
+
+export interface DirectPayResult {
+  transactionId: string;
+  externalId: string;
+  fapshiTransId: string;
+  status: string;
+  amount: number;
+  artistShare: number;
+  phone: string;
+  network: MoMoNetwork;
+  message: string;
+  purchase?: PurchaseRecord;
+}
+
+export interface HostedPayResult {
+  transactionId: string;
+  externalId: string;
+  fapshiTransId: string;
+  checkoutUrl: string;
+  status: string;
+  amount: number;
+  artistShare: number;
+}
+
+export interface PaymentStatusResult {
+  transactionId: string;
+  fapshiTransId: string | null;
+  status: 'CREATED' | 'PENDING' | 'SUCCESSFUL' | 'FAILED' | 'EXPIRED' | string;
+  financialTransId: string | null;
+  failureReason: string | null;
+  amount: number;
+  artistShare: number;
+  title: string;
+  artist: string;
+  trackIds: string[];
+  purchase?: PurchaseRecord;
+}
+
+export interface StudioOverviewPayload {
+  user: AuthUser;
+  payouts: PayoutRecord[];
+  recentSales: PurchaseRecord[];
+  fapshi: FapshiGatewayStatus;
+}
+
+export const api = {
+  bootstrap: () => apiRequest<BootstrapPayload>('/api/bootstrap'),
+
+  getFapshiStatus: (includeBalances = false) =>
+    apiRequest<FapshiGatewayStatus>(`/api/fapshi/status${includeBalances ? '?balances=1' : ''}`),
+
+  recordStream: (trackId: string) =>
+    apiRequest<{ ok: boolean; streams: number }>(`/api/tracks/${encodeURIComponent(trackId)}/stream`, {
+      method: 'POST',
+    }),
+
+  // Auth
+  login: (email: string, password: string) =>
+    apiRequest<{ user: AuthUser }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email, password }),
+    }),
+
+  register: (payload: {
+    email: string;
+    password: string;
+    name: string;
+    role: AuthUser['role'];
+    city: string;
+    momoPhone: string;
+    momoNetwork: MoMoNetwork;
+  }) =>
+    apiRequest<{ user: AuthUser }>('/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  logout: () =>
+    apiRequest<{ ok: boolean }>('/api/auth/logout', {
+      method: 'POST',
+    }),
+
+  updateProfile: (payload: {
+    name?: string;
+    city?: string;
+    bio?: string;
+    momoPhone?: string;
+    momoNetwork?: MoMoNetwork;
+    role?: AuthUser['role'];
+  }) =>
+    apiRequest<{ user: AuthUser }>('/api/auth/profile', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  // Fapshi Collections
+  directPay: (payload: {
+    itemType: 'track' | 'ep' | 'beat';
+    itemId: string;
+    licenseTier?: BeatLicenseTier;
+    phone: string;
+    network: MoMoNetwork;
+    email?: string;
+    payerName?: string;
+  }) =>
+    apiRequest<DirectPayResult>('/api/payments/direct-pay', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  initiateHostedPay: (payload: {
+    itemType: 'track' | 'ep' | 'beat';
+    itemId: string;
+    licenseTier?: BeatLicenseTier;
+    email?: string;
+  }) =>
+    apiRequest<HostedPayResult>('/api/payments/initiate-pay', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  getPaymentStatus: (transactionId: string) =>
+    apiRequest<PaymentStatusResult>(`/api/payments/${encodeURIComponent(transactionId)}/status`),
+
+  // Studio & Fapshi Payouts
+  getStudioOverview: () => apiRequest<StudioOverviewPayload>('/api/studio/overview'),
+
+  uploadTrack: (payload: {
+    kind: CatalogItemKind;
+    title: string;
+    genre: Genre;
+    city: string;
+    duration: string;
+    price: number;
+    bpm?: number;
+    musicalKey?: string;
+    stemsPrice?: number;
+    exclusivePrice?: number;
+    audioFile?: File | null;
+    coverFile?: File | null;
+  }) => {
+    const fd = new FormData();
+    fd.append('kind', payload.kind);
+    fd.append('title', payload.title);
+    fd.append('genre', payload.genre);
+    fd.append('city', payload.city);
+    fd.append('duration', payload.duration);
+    fd.append('price', String(payload.price));
+    if (payload.bpm !== undefined) fd.append('bpm', String(payload.bpm));
+    if (payload.musicalKey) fd.append('musicalKey', payload.musicalKey);
+    if (payload.stemsPrice !== undefined) fd.append('stemsPrice', String(payload.stemsPrice));
+    if (payload.exclusivePrice !== undefined)
+      fd.append('exclusivePrice', String(payload.exclusivePrice));
+    if (payload.audioFile) fd.append('audio', payload.audioFile);
+    if (payload.coverFile) fd.append('cover', payload.coverFile);
+
+    return apiRequest<{ track: Track }>('/api/studio/tracks', {
+      method: 'POST',
+      body: fd,
+    });
+  },
+
+  updateTrackPrice: (trackId: string, price: number) =>
+    apiRequest<{ track: Track }>(`/api/studio/tracks/${encodeURIComponent(trackId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ price }),
+    }),
+
+  requestPayout: (payload: { amount: number; network: MoMoNetwork; phone: string }) =>
+    apiRequest<{ payout: PayoutRecord; walletBalance: number; message: string }>(
+      '/api/studio/payouts',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+};

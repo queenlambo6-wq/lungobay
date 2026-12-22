@@ -1,0 +1,390 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lungobay — Album &amp; Track Purchase Checkout</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="28ca4be173c29e1f===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'accent': '#0F766E',
+        'success': '#006A63',
+        'warning': '#B45309',
+        'light-primary': '#840021',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#A81C34',
+        'light-on-primary-container': '#FFBBBD',
+        'light-secondary': '#006A63',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#99EFE5',
+        'light-on-secondary-container': '#006F67',
+        'light-tertiary': '#004843',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#00625B',
+        'light-on-tertiary-container': '#8FDBD1',
+        'light-error': '#BA1A1A',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FFDAD6',
+        'light-on-error-container': '#93000A',
+        'light-background': '#FFF8F7',
+        'light-on-background': '#261818',
+        'light-surface': '#FFF8F7',
+        'light-surface-dim': '#EED4D4',
+        'light-surface-bright': '#FFF8F7',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#FFF0F0',
+        'light-surface-container': '#FFE9E8',
+        'light-surface-container-high': '#FCE2E2',
+        'light-surface-container-highest': '#F6DCDC',
+        'light-on-surface': '#261818',
+        'light-surface-variant': '#FEDADA',
+        'light-on-surface-variant': '#594141',
+        'light-outline': '#8D7070',
+        'light-outline-variant': '#E1BEBE',
+        'light-inverse-surface': '#3C2C2D',
+        'light-inverse-on-surface': '#FFEDEC',
+        'light-inverse-primary': '#FFB3B5',
+        'dark-primary': '#FFB3B5',
+        'dark-on-primary': '#680018',
+        'dark-primary-container': '#A81C34',
+        'dark-on-primary-container': '#FFBBBD',
+        'dark-secondary': '#80D5CB',
+        'dark-on-secondary': '#003733',
+        'dark-secondary-container': '#007068',
+        'dark-on-secondary-container': '#9AF0E5',
+        'dark-tertiary': '#88D4CB',
+        'dark-on-tertiary': '#003733',
+        'dark-tertiary-container': '#00625B',
+        'dark-on-tertiary-container': '#8FDBD1',
+        'dark-error': '#FFB4AB',
+        'dark-on-error': '#690005',
+        'dark-error-container': '#93000A',
+        'dark-on-error-container': '#FFDAD6',
+        'dark-background': '#1D1010',
+        'dark-on-background': '#F6DCDC',
+        'dark-surface': '#1D1010',
+        'dark-surface-dim': '#1D1010',
+        'dark-surface-bright': '#463535',
+        'dark-surface-container-lowest': '#170B0B',
+        'dark-surface-container-low': '#261818',
+        'dark-surface-container': '#2A1C1C',
+        'dark-surface-container-high': '#352626',
+        'dark-surface-container-highest': '#413131',
+        'dark-on-surface': '#F6DCDC',
+        'dark-surface-variant': '#594141',
+        'dark-on-surface-variant': '#E1BEBE',
+        'dark-outline': '#A8898A',
+        'dark-outline-variant': '#594141',
+        'dark-inverse-surface': '#F6DCDC',
+        'dark-inverse-on-surface': '#3C2C2D',
+        'dark-inverse-primary': '#B3253B',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '48px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Outfit"', 'sans-serif'],
+        'headline': ['"Outfit"', 'sans-serif'],
+        'title': ['"Manrope"', 'sans-serif'],
+        'body': ['"Manrope"', 'sans-serif'],
+        'label': ['"Manrope"', 'sans-serif'],
+        'mono': ['"Fira Code"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['44px', { lineHeight: '50px', letterSpacing: '-0.75px', fontWeight: '700' }],
+        'display-lg-mobile': ['32px', { lineHeight: '38px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'headline-lg': ['32px', { lineHeight: '38px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'headline-md': ['24px', { lineHeight: '30px', letterSpacing: '-0.25px', fontWeight: '600' }],
+        'title-lg': ['20px', { lineHeight: '26px', letterSpacing: '-0.1px', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '18px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.25px', fontWeight: '600' }],
+        'mono-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '240ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-light-surface text-light-on-surface font-body">
+  <div class="min-h-screen flex flex-col">
+
+    <!-- Contextual Task Flow Header -->
+    <header class="bg-light-surface-container-lowest border-b border-light-outline-variant px-gutter-xl py-gutter-md">
+      <div class="max-w-5xl mx-auto flex items-center justify-between gap-gutter-md">
+        <a href="#discover" class="inline-flex items-center gap-gutter-sm text-light-on-surface hover:text-light-primary transition-colors duration-state-change">
+          <span class="material-symbols-outlined text-[20px]">arrow_back</span>
+          <span data-design-text-token="label-lg" class="font-label text-label-lg">Back to Discover</span>
+        </a>
+
+        <div class="flex items-center gap-gutter-sm">
+          <div class="w-8 h-8 rounded-full bg-light-primary text-light-on-primary flex items-center justify-center">
+            <span class="material-symbols-outlined text-[18px]" style="font-variation-settings: &#39;FILL&#39; 1;">graphic_eq</span>
+          </div>
+          <span data-design-text-token="title-md" class="font-headline text-title-md text-light-on-surface">Lungobay Checkout</span>
+        </div>
+
+        <span data-design-text-token="label-sm" class="inline-flex items-center gap-1.5 rounded-full bg-light-secondary-container text-light-on-secondary-container px-3 py-1 font-label text-label-sm">
+          <span class="material-symbols-outlined text-[16px]" style="font-variation-settings: &#39;FILL&#39; 1;">lock</span>
+          MoMo Secured
+        </span>
+      </div>
+    </header>
+
+    <!-- Main 2-Column Checkout Layout -->
+    <main class="flex-1 max-w-5xl w-full mx-auto px-gutter-xl py-gutter-xl grid grid-cols-1 lg:grid-cols-[1.15fr_0.85fr] gap-gutter-xl items-start">
+
+      <!-- Left Column: Release Selection & Tracklist -->
+      <section aria-labelledby="order-items-heading" class="flex flex-col gap-gutter-lg">
+        <div>
+          <h1 id="order-items-heading" data-design-text-token="headline-lg" class="font-headline text-headline-lg text-light-on-surface">
+            Complete your music purchase
+          </h1>
+          <p data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant mt-1">
+            Own lossless WAV &amp; 320kbps MP3 files forever. Stream offline anytime.
+          </p>
+        </div>
+
+        <!-- Purchase Format Toggle (Full EP vs Single Track) -->
+        <div class="grid grid-cols-2 gap-gutter-sm">
+          <button id="opt-ep" type="button" onclick="selectOption(&#39;ep&#39;)" class="rounded-lg bg-light-surface-container-lowest border-2 border-light-primary p-gutter-md text-left flex flex-col gap-gutter-xs transition-colors duration-state-change">
+            <div class="flex items-center justify-between w-full">
+              <span data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">Full EP (5 tracks)</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm bg-light-secondary-container text-light-on-secondary-container px-2 py-0.5 rounded-full">Save 40%</span>
+            </div>
+            <span data-design-text-token="mono-md" class="font-mono text-mono-md text-light-primary tabular-nums">1,500 XAF</span>
+          </button>
+
+          <button id="opt-single" type="button" onclick="selectOption(&#39;single&#39;)" class="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant p-gutter-md text-left flex flex-col gap-gutter-xs hover:bg-light-surface-container-low transition-colors duration-state-change">
+            <div class="flex items-center justify-between w-full">
+              <span data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">Single Track Only</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">1 track</span>
+            </div>
+            <span data-design-text-token="mono-md" class="font-mono text-mono-md text-light-on-surface tabular-nums">500 XAF</span>
+          </button>
+        </div>
+
+        <!-- Release Card & Included Tracks -->
+        <article class="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant p-gutter-lg flex flex-col gap-gutter-md">
+          <div class="flex items-center gap-gutter-md">
+            <img src="https://lh3.googleusercontent.com/aida/ALJJyrDWOjtP8wi1ix8KaLVGata_7o0fuxrQ5_G3uW7yxO9U4wq6W-cWeDGAV4aow9EhXjHQibwNd27RTH9zJ5uoJgXm4fP0dhLt5CtrQdwT2u6qNzeoXtq52Rt3x9o0so4BS_vlCFxHegEVGo-YBB8pFLNhHB3-orxGPpYI8BjTt5-LtC0N97Kfm_vMbrbXBA1l86U_STMWIiDOS9xCpi23yKiNurVF4PBlsy-bmBFBXKPadukBaoOpd8_dwNym" alt="Wouri River Echoes cover art" class="w-20 h-20 rounded-md object-cover border border-light-outline-variant shrink-0" data-stitch-original-src="8fcdab3f915211a0===../../images/cover_wouri_echoes.jpg">
+            <div class="min-w-0 flex-1">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-secondary">Douala · Makossa Fusion</span>
+              <h2 data-design-text-token="title-lg" class="font-headline text-title-lg text-light-on-surface truncate">Wouri River Echoes</h2>
+              <p data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant">Kmer Soul · Lossless WAV + MP3</p>
+            </div>
+          </div>
+
+          <div class="border-t border-light-outline-variant pt-gutter-md flex flex-col gap-gutter-sm">
+            <div class="flex items-center justify-between">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">Included tracks</span>
+              <span id="track-count-label" data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface">5 tracks</span>
+            </div>
+
+            <ul class="divide-y divide-light-outline-variant">
+              <li class="py-2 flex items-center justify-between gap-gutter-sm">
+                <div class="flex items-center gap-gutter-sm min-w-0">
+                  <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">01</span>
+                  <span data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface truncate">Wouri River Echoes</span>
+                </div>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">03:48</span>
+              </li>
+              <li class="ep-only-track py-2 flex items-center justify-between gap-gutter-sm">
+                <div class="flex items-center gap-gutter-sm min-w-0">
+                  <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">02</span>
+                  <span data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface truncate">Bonanjo Groove</span>
+                </div>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">03:22</span>
+              </li>
+              <li class="ep-only-track py-2 flex items-center justify-between gap-gutter-sm">
+                <div class="flex items-center gap-gutter-sm min-w-0">
+                  <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">03</span>
+                  <span data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface truncate">Deido Sunset</span>
+                </div>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">04:05</span>
+              </li>
+              <li class="ep-only-track py-2 flex items-center justify-between gap-gutter-sm">
+                <div class="flex items-center gap-gutter-sm min-w-0">
+                  <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">04</span>
+                  <span data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface truncate">Akwa Late Night</span>
+                </div>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">03:51</span>
+              </li>
+              <li class="ep-only-track py-2 flex items-center justify-between gap-gutter-sm">
+                <div class="flex items-center gap-gutter-sm min-w-0">
+                  <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">05</span>
+                  <span data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface truncate">Sawa Horizons (Outro)</span>
+                </div>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">02:58</span>
+              </li>
+            </ul>
+          </div>
+        </article>
+      </section>
+
+      <!-- Right Column: MoMo Payment & Order Summary -->
+      <aside aria-labelledby="payment-heading" class="rounded-xl bg-light-surface-container-lowest border border-light-outline-variant p-gutter-lg flex flex-col gap-gutter-lg">
+        <h2 id="payment-heading" data-design-text-token="headline-md" class="font-headline text-headline-md text-light-on-surface">
+          Pay with Mobile Money
+        </h2>
+
+        <!-- Provider Selector -->
+        <div class="flex flex-col gap-gutter-xs">
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">Select MoMo network</span>
+          <div class="grid grid-cols-2 gap-gutter-sm">
+            <button id="net-mtn" type="button" onclick="selectNetwork(&#39;mtn&#39;)" class="rounded-full bg-light-primary text-light-on-primary px-4 py-2.5 font-label text-label-lg transition-colors duration-state-change">
+              <span data-design-text-token="label-lg">MTN MoMo</span>
+            </button>
+            <button id="net-orange" type="button" onclick="selectNetwork(&#39;orange&#39;)" class="rounded-full bg-light-surface-container-low border border-light-outline-variant text-light-on-surface px-4 py-2.5 font-label text-label-lg hover:bg-light-surface-container transition-colors duration-state-change">
+              <span data-design-text-token="label-lg">Orange Money</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Phone Number Input -->
+        <div class="flex flex-col gap-gutter-xs">
+          <label for="checkout-momo-phone" data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">
+            Cameroon MoMo number
+          </label>
+          <input id="checkout-momo-phone" type="tel" value="+237 677 412 890" class="w-full rounded-md border border-light-outline-variant bg-light-surface-container-lowest px-4 py-3 font-mono text-mono-md text-light-on-surface tabular-nums focus:outline-none focus:ring-2 focus:ring-light-primary focus:border-light-primary">
+          <p data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant">
+            You will receive a USSD push prompt on your phone to approve.
+          </p>
+        </div>
+
+        <!-- Price Breakdown -->
+        <div class="rounded-lg bg-light-surface-container-low p-gutter-md flex flex-col gap-gutter-sm">
+          <div class="flex items-center justify-between">
+            <span data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant">Subtotal</span>
+            <span id="summary-subtotal" data-design-text-token="mono-md" class="font-mono text-mono-md text-light-on-surface tabular-nums">1,500 XAF</span>
+          </div>
+          <div class="flex items-center justify-between">
+            <span data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant">MoMo transaction fee</span>
+            <span data-design-text-token="mono-md" class="font-mono text-mono-md text-light-secondary tabular-nums">0 XAF</span>
+          </div>
+          <div class="border-t border-light-outline-variant pt-gutter-sm flex items-center justify-between">
+            <span data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">Total due</span>
+            <span id="summary-total" data-design-text-token="headline-md" class="font-headline text-headline-md text-light-on-surface tabular-nums">1,500 XAF</span>
+          </div>
+        </div>
+
+        <!-- Direct Artist Revenue Split Trust Signal -->
+        <div class="flex items-start gap-gutter-sm">
+          <img src="https://lh3.googleusercontent.com/aida/ALJJyrAFzhGJb2-t9yzej4aQi38QJRgNSL4qCYaauvfaU3w9gCELp-FsWh1Jho3mt9rZKPDeELRVWHlgH0QeMfiNEcPPir4G7siEe5tpuQMnUJBURbxzRqvvFP8rjNly5alueRFQP0tNyI65ApFS6KiBvVBrD5uTVP7KMTxipXop9S_v3dR4oO7pGx2J5AwLJRPzmie7nYgEGQhtGyf12-ffgYyhFABUv0OfKtCZbhMWoo6yNOaYzoRhC8RUV_A" alt="Kmer Soul" class="w-8 h-8 rounded-full object-cover shrink-0 border border-light-outline-variant" data-stitch-original-src="7e5cd4115b0fe6f0===../../images/avatar_kmer_soul.jpg">
+          <p data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant text-pretty">
+            <strong class="text-light-secondary font-semibold">90% direct to artist:</strong> <span id="artist-share">1,350 XAF</span> settles instantly to Kmer Soul&#39;s MoMo wallet.
+          </p>
+        </div>
+
+        <!-- Primary Pay Button -->
+        <!-- COMPONENT: button-primary -->
+        <button id="pay-now-btn" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" onclick="triggerPayment()" class="w-full inline-flex items-center justify-center gap-2 rounded-full bg-light-primary text-light-on-primary px-6 py-3.5 font-label text-label-lg transition-colors duration-state-change ease-state-change hover:bg-light-primary-container focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary focus-visible:ring-offset-2">
+          <span id="pay-btn-label" data-design-text-token="label-lg">Pay 1,500 XAF with MoMo</span>
+        </button>
+
+        <!-- Confirmed State Banner -->
+        <div id="payment-success" hidden class="rounded-lg bg-light-secondary-container text-light-on-secondary-container p-gutter-md flex flex-col gap-gutter-xs">
+          <div class="flex items-center gap-gutter-xs">
+            <span class="material-symbols-outlined text-[18px]" style="font-variation-settings: &#39;FILL&#39; 1;">check_circle</span>
+            <span data-design-text-token="label-lg" class="font-label text-label-lg">Payment approved via MoMo</span>
+          </div>
+          <p data-design-text-token="body-md" class="font-body text-body-md">
+            Your lossless WAV + MP3 tracks are unlocked in Purchased Music.
+          </p>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <script>
+    function selectOption(type) {
+      const epBtn = document.getElementById('opt-ep');
+      const singleBtn = document.getElementById('opt-single');
+      const epTracks = document.querySelectorAll('.ep-only-track');
+
+      if (type === 'ep') {
+        epBtn.className = 'rounded-lg bg-light-surface-container-lowest border-2 border-light-primary p-gutter-md text-left flex flex-col gap-gutter-xs transition-colors duration-state-change';
+        singleBtn.className = 'rounded-lg bg-light-surface-container-lowest border border-light-outline-variant p-gutter-md text-left flex flex-col gap-gutter-xs hover:bg-light-surface-container-low transition-colors duration-state-change';
+        epTracks.forEach((el) => { el.hidden = false; });
+        document.getElementById('track-count-label').textContent = '5 tracks';
+        document.getElementById('summary-subtotal').textContent = '1,500 XAF';
+        document.getElementById('summary-total').textContent = '1,500 XAF';
+        document.getElementById('artist-share').textContent = '1,350 XAF';
+        document.getElementById('pay-btn-label').textContent = 'Pay 1,500 XAF with MoMo';
+      } else {
+        singleBtn.className = 'rounded-lg bg-light-surface-container-lowest border-2 border-light-primary p-gutter-md text-left flex flex-col gap-gutter-xs transition-colors duration-state-change';
+        epBtn.className = 'rounded-lg bg-light-surface-container-lowest border border-light-outline-variant p-gutter-md text-left flex flex-col gap-gutter-xs hover:bg-light-surface-container-low transition-colors duration-state-change';
+        epTracks.forEach((el) => { el.hidden = true; });
+        document.getElementById('track-count-label').textContent = '1 track';
+        document.getElementById('summary-subtotal').textContent = '500 XAF';
+        document.getElementById('summary-total').textContent = '500 XAF';
+        document.getElementById('artist-share').textContent = '450 XAF';
+        document.getElementById('pay-btn-label').textContent = 'Pay 500 XAF with MoMo';
+      }
+    }
+
+    function selectNetwork(net) {
+      const mtn = document.getElementById('net-mtn');
+      const orange = document.getElementById('net-orange');
+      if (net === 'mtn') {
+        mtn.className = 'rounded-full bg-light-primary text-light-on-primary px-4 py-2.5 font-label text-label-lg transition-colors duration-state-change';
+        orange.className = 'rounded-full bg-light-surface-container-low border border-light-outline-variant text-light-on-surface px-4 py-2.5 font-label text-label-lg hover:bg-light-surface-container transition-colors duration-state-change';
+      } else {
+        orange.className = 'rounded-full bg-light-primary text-light-on-primary px-4 py-2.5 font-label text-label-lg transition-colors duration-state-change';
+        mtn.className = 'rounded-full bg-light-surface-container-low border border-light-outline-variant text-light-on-surface px-4 py-2.5 font-label text-label-lg hover:bg-light-surface-container transition-colors duration-state-change';
+      }
+    }
+
+    function triggerPayment() {
+      document.getElementById('payment-success').hidden = false;
+    }
+  </script>
+
+
+</body></html>

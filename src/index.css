@@ -1,0 +1,254 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  /* Strict Black, Red & White Studio Palette — Zero Pink, Zero Teal */
+  --color-accent: #c8102e;
+  --color-success: #111113;
+  --color-warning: #b45309;
+
+  --color-light-primary: #c8102e;
+  --color-light-on-primary: #ffffff;
+  --color-light-primary-container: #a30b24;
+  --color-light-on-primary-container: #ffffff;
+
+  --color-light-secondary: #111113;
+  --color-light-on-secondary: #ffffff;
+  --color-light-secondary-container: #f1f1f3;
+  --color-light-on-secondary-container: #111113;
+
+  --color-light-tertiary: #27272a;
+  --color-light-on-tertiary: #ffffff;
+  --color-light-tertiary-container: #18181b;
+  --color-light-on-tertiary-container: #f4f4f5;
+
+  --color-light-error: #c8102e;
+  --color-light-on-error: #ffffff;
+  --color-light-error-container: #f4f4f5;
+  --color-light-on-error-container: #990a22;
+
+  --color-light-background: #ffffff;
+  --color-light-on-background: #0d0d0f;
+  --color-light-surface: #f7f7f8;
+  --color-light-surface-dim: #e4e4e7;
+  --color-light-surface-bright: #ffffff;
+  --color-light-surface-container-lowest: #ffffff;
+  --color-light-surface-container-low: #f4f4f5;
+  --color-light-surface-container: #ececef;
+  --color-light-surface-container-high: #e4e4e7;
+  --color-light-surface-container-highest: #d4d4d8;
+  --color-light-on-surface: #0d0d0f;
+  --color-light-surface-variant: #ececef;
+  --color-light-on-surface-variant: #52525b;
+  --color-light-outline: #71717a;
+  --color-light-outline-variant: #e4e4e7;
+  --color-light-inverse-surface: #0d0d0f;
+  --color-light-inverse-on-surface: #ffffff;
+  --color-light-inverse-primary: #c8102e;
+
+  --color-studio-black: #0b0b0d;
+  --color-studio-charcoal: #151518;
+  --color-studio-elevated: #1e1e23;
+  --color-studio-border: #27272e;
+  --color-studio-muted: #a1a1aa;
+  --color-studio-red: #c8102e;
+  --color-studio-red-hover: #a30b24;
+
+  --radius-sm: 4px;
+  --radius-DEFAULT: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-full: 9999px;
+
+  --spacing-gutter-xs: 4px;
+  --spacing-gutter-sm: 8px;
+  --spacing-gutter-md: 16px;
+  --spacing-gutter-lg: 24px;
+  --spacing-gutter-xl: 32px;
+  --spacing-section: 48px;
+  --spacing-page-margin: 24px;
+
+  --font-display: "Outfit", system-ui, sans-serif;
+  --font-headline: "Outfit", system-ui, sans-serif;
+  --font-title: "Manrope", system-ui, sans-serif;
+  --font-body: "Manrope", system-ui, sans-serif;
+  --font-label: "Manrope", system-ui, sans-serif;
+  --font-mono: "Fira Code", ui-monospace, monospace;
+}
+
+@layer base {
+  html {
+    background-color: var(--color-light-surface);
+    color: var(--color-light-on-surface);
+    font-family: var(--font-body);
+    scroll-behavior: smooth;
+  }
+
+  button,
+  a {
+    cursor: pointer;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible {
+    outline: 2px solid var(--color-studio-red);
+    outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+/* Editorial Typographic Scale */
+.text-display-lg {
+  font-family: var(--font-display);
+  font-size: clamp(2.15rem, 3.5vw, 2.75rem);
+  line-height: 1.1;
+  letter-spacing: -0.025em;
+  font-weight: 700;
+}
+
+.text-display-lg-mobile {
+  font-family: var(--font-display);
+  font-size: 2rem;
+  line-height: 2.375rem;
+  letter-spacing: -0.02em;
+  font-weight: 700;
+}
+
+.text-headline-lg {
+  font-family: var(--font-headline);
+  font-size: clamp(1.65rem, 2.5vw, 2rem);
+  line-height: 1.18;
+  letter-spacing: -0.02em;
+  font-weight: 700;
+}
+
+.text-headline-md {
+  font-family: var(--font-headline);
+  font-size: 1.375rem;
+  line-height: 1.75rem;
+  letter-spacing: -0.015em;
+  font-weight: 600;
+}
+
+.text-title-lg {
+  font-family: var(--font-headline);
+  font-size: 1.125rem;
+  line-height: 1.5rem;
+  letter-spacing: -0.01em;
+  font-weight: 600;
+}
+
+.text-title-md {
+  font-family: var(--font-title);
+  font-size: 0.9375rem;
+  line-height: 1.35rem;
+  font-weight: 600;
+}
+
+.text-body-lg {
+  font-family: var(--font-body);
+  font-size: 1rem;
+  line-height: 1.5rem;
+  font-weight: 400;
+}
+
+.text-body-md {
+  font-family: var(--font-body);
+  font-size: 0.875rem;
+  line-height: 1.3rem;
+  font-weight: 400;
+}
+
+.text-label-lg {
+  font-family: var(--font-label);
+  font-size: 0.875rem;
+  line-height: 1.125rem;
+  letter-spacing: 0.005em;
+  font-weight: 600;
+}
+
+.text-label-sm {
+  font-family: var(--font-label);
+  font-size: 0.75rem;
+  line-height: 1rem;
+  letter-spacing: 0.01em;
+  font-weight: 600;
+}
+
+.text-mono-md {
+  font-family: var(--font-mono);
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  font-weight: 500;
+}
+
+.text-mono-sm {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  line-height: 1rem;
+  font-weight: 500;
+}
+
+/* Precision dark-dock audio range slider */
+input[type="range"].lungobay-range {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type="range"].lungobay-range::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 9999px;
+}
+
+input[type="range"].lungobay-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 12px;
+  width: 12px;
+  border-radius: 9999px;
+  background-color: #ffffff;
+  margin-top: -4px;
+  border: 2px solid #c8102e;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+  transition: transform 120ms ease-out;
+}
+
+input[type="range"].lungobay-range:hover::-webkit-slider-thumb {
+  transform: scale(1.2);
+}
+
+input[type="range"].lungobay-range::-moz-range-track {
+  height: 4px;
+  border-radius: 9999px;
+}
+
+input[type="range"].lungobay-range::-moz-range-thumb {
+  height: 12px;
+  width: 12px;
+  border-radius: 9999px;
+  background-color: #ffffff;
+  border: 2px solid #c8102e;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}

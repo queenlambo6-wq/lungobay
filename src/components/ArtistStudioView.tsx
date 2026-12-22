@@ -1,0 +1,1400 @@
+import { useState, useEffect, FormEvent } from 'react';
+import {
+  AudioWaveform,
+  BadgeCheck,
+  CheckCircle2,
+  LayoutDashboard,
+  Disc3,
+  CloudUpload,
+  Banknote,
+  ArrowLeft,
+  X,
+  Play,
+  Pause,
+  Loader2,
+  AlertCircle,
+  LogOut,
+  FileAudio,
+  Image as ImageIcon,
+  Radio,
+} from 'lucide-react';
+import {
+  AuthUser,
+  BeatLicensePrices,
+  CatalogItemKind,
+  FapshiGatewayStatus,
+  Genre,
+  MoMoNetwork,
+  PayoutRecord,
+  StudioTab,
+  Track,
+} from '../types';
+import { formatXAF } from '../data/catalog';
+import { CoverArt } from './CoverArt';
+import { LanguageToggle, useI18n } from '../i18n';
+import { api, ApiError } from '../api/client';
+import { isValidCameroonPhone } from '../utils/payment';
+
+export interface UploadReleasePayload {
+  kind: CatalogItemKind;
+  title: string;
+  genre: Genre;
+  city: string;
+  duration: string;
+  price: number;
+  bpm?: number;
+  musicalKey?: string;
+  beatPrices?: BeatLicensePrices;
+  audioFile?: File | null;
+  coverFile?: File | null;
+}
+
+interface ArtistStudioViewProps {
+  user: AuthUser | null;
+  tracks: Track[];
+  payouts: PayoutRecord[];
+  fapshiStatus: FapshiGatewayStatus | null;
+  currentTrackId: string;
+  isPlaying: boolean;
+  initialTab?: StudioTab;
+  initialUploadKind?: CatalogItemKind;
+  onPlayTrack: (track: Track) => void;
+  onOpenAuth: () => void;
+  onLogout: () => void;
+  onUserUpdated: (user: AuthUser) => void;
+  onTrackUploaded: (track: Track) => void;
+  onTrackPriceUpdated: (track: Track) => void;
+  onPayoutCompleted: (payout: PayoutRecord, nextWalletBalance: number) => void;
+  onRefreshStudio: () => Promise<void>;
+  onBackToDiscover: () => void;
+}
+
+export function ArtistStudioView({
+  user,
+  tracks,
+  payouts,
+  fapshiStatus,
+  currentTrackId,
+  isPlaying,
+  initialTab = 'overview',
+  initialUploadKind = 'song',
+  onPlayTrack,
+  onOpenAuth,
+  onLogout,
+  onUserUpdated,
+  onTrackUploaded,
+  onTrackPriceUpdated,
+  onPayoutCompleted,
+  onRefreshStudio,
+  onBackToDiscover,
+}: ArtistStudioViewProps) {
+  const { t, lang } = useI18n();
+  const [activeTab, setActiveTab] = useState<StudioTab>(initialTab);
+  const [payoutModalOpen, setPayoutModalOpen] = useState(false);
+  const [withdrawAmount, setWithdrawAmount] = useState('50000');
+  const [withdrawNetwork, setWithdrawNetwork] = useState<MoMoNetwork>(user?.momoNetwork || 'mtn');
+  const [withdrawPhone, setWithdrawPhone] = useState(user?.momoPhone || '670000000');
+  const [withdrawError, setWithdrawError] = useState('');
+  const [withdrawing, setWithdrawing] = useState(false);
+  const [toast, setToast] = useState('');
+
+  // Studio MoMo wallet settings
+  const [editingWallet, setEditingWallet] = useState(false);
+  const [walletPhoneInput, setWalletPhoneInput] = useState(user?.momoPhone || '670000000');
+  const [walletNetInput, setWalletNetInput] = useState<MoMoNetwork>(user?.momoNetwork || 'mtn');
+  const [savingWallet, setSavingWallet] = useState(false);
+
+  // Live Fapshi gateway balances
+  const [gwDetails, setGwDetails] = useState<FapshiGatewayStatus | null>(fapshiStatus);
+
+  // Upload state
+  const [uploadKind, setUploadKind] = useState<CatalogItemKind>(initialUploadKind);
+  const [uploadTitle, setUploadTitle] = useState('');
+  const [uploadGenre, setUploadGenre] = useState<Genre>('makossa');
+  const [uploadCity, setUploadCity] = useState(user?.city || 'Douala');
+  const [uploadDuration, setUploadDuration] = useState('03:24');
+  const [uploadSongPrice, setUploadSongPrice] = useState('500');
+  const [uploadBpm, setUploadBpm] = useState('116');
+  const [uploadKey, setUploadKey] = useState('A Minor');
+  const [uploadLeasePrice, setUploadLeasePrice] = useState('15000');
+  const [uploadStemsPrice, setUploadStemsPrice] = useState('35000');
+  const [uploadExclusivePrice, setUploadExclusivePrice] = useState('120000');
+  const [audioFile, setAudioFile] = useState<File | null>(null);
+  const [coverFile, setCoverFile] = useState<File | null>(null);
+  const [uploadError, setUploadError] = useState('');
+  const [uploading, setUploading] = useState(false);
+
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
+
+  useEffect(() => {
+    setUploadKind(initialUploadKind);
+  }, [initialUploadKind]);
+
+  useEffect(() => {
+    if (user) {
+      setWithdrawNetwork(user.momoNetwork);
+      setWithdrawPhone(user.momoPhone);
+      setWalletPhoneInput(user.momoPhone);
+      setWalletNetInput(user.momoNetwork);
+      setUploadCity(user.city || 'Douala');
+    }
+  }, [user]);
+
+  useEffect(() => {
+    if (!user) return;
+    api
+      .getFapshiStatus(true)
+      .then((res) => setGwDetails(res))
+      .catch(() => {});
+    void onRefreshStudio();
+  }, [user?.id]);
+
+  const showNotice = (msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => setToast(''), 4200);
+  };
+
+  if (!user) {
+    return (
+      <div className="min-h-screen bg-light-surface text-light-on-surface flex flex-col">
+        <header className="px-4 sm:px-6 py-4 bg-studio-black text-white border-b border-studio-border">
+          <div className="max-w-3xl mx-auto flex items-center justify-between">
+            <button
+              type="button"
+              onClick={onBackToDiscover}
+              className="inline-flex items-center gap-2 text-studio-muted hover:text-white"
+            >
+              <ArrowLeft className="w-5 h-5" />
+              <span className="font-label text-label-lg">{t('backToDiscover')}</span>
+            </button>
+            <LanguageToggle variant="dark" />
+          </div>
+        </header>
+        <main className="flex-1 flex items-center justify-center p-6">
+          <div className="w-full max-w-md rounded-lg bg-white border border-light-outline-variant p-8 text-center flex flex-col items-center gap-4">
+            <div className="w-12 h-12 rounded-md bg-studio-red text-white flex items-center justify-center">
+              <AudioWaveform className="w-6 h-6" />
+            </div>
+            <h1 className="font-headline text-headline-md text-light-on-surface">
+              {t('studioTitle')}
+            </h1>
+            <p className="font-body text-body-md text-light-on-surface-variant">
+              {lang === 'fr'
+                ? 'Connectez-vous ou créez un compte Artiste / Beatmaker pour publier vos titres, uploader vos fichiers audio WAV/MP3 et retirer vos gains via Fapshi MoMo.'
+                : 'Sign in or create an Artist / Producer account to upload real WAV/MP3 tracks, manage pricing, and withdraw 90% earnings via Fapshi Mobile Money.'}
+            </p>
+            <button
+              type="button"
+              onClick={onOpenAuth}
+              className="w-full rounded-md bg-studio-red text-white px-6 py-3 font-label text-label-lg hover:bg-studio-red-hover transition-colors"
+            >
+              {lang === 'fr' ? 'Connexion / Créer un compte' : 'Sign In / Create Studio Account'}
+            </button>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  const walletBalance = user.walletBalance;
+  const directSalesCount = user.directSalesCount;
+  const directSalesRevenue = user.directSalesRevenue;
+  const studioCatalog = tracks.filter((tr) => tr.artistId === user.id);
+  const studioSongs = studioCatalog.filter((tr) => tr.kind === 'song');
+  const studioBeats = studioCatalog.filter((tr) => tr.kind === 'beat');
+  const topEarningItems = [...studioCatalog].sort((a, b) => b.earnings - a.earnings).slice(0, 4);
+  const totalStreams = studioCatalog.reduce((sum, tr) => sum + tr.streams, 0);
+
+  const handleOpenPayoutModal = () => {
+    const suggested = Math.min(50000, walletBalance);
+    setWithdrawAmount(String(suggested > 0 ? suggested : 0));
+    setWithdrawNetwork(user.momoNetwork);
+    setWithdrawPhone(user.momoPhone);
+    setWithdrawError('');
+    setPayoutModalOpen(true);
+  };
+
+  const handleConfirmPayout = async () => {
+    const amount = parseInt(withdrawAmount || '0', 10);
+    if (!Number.isFinite(amount) || amount < 100 || amount > 500_000) {
+      setWithdrawError(
+        lang === 'fr'
+          ? 'Le retrait Fapshi MoMo doit être compris entre 100 XAF et 500 000 XAF.'
+          : 'Fapshi MoMo payout must be between 100 XAF and 500,000 XAF.'
+      );
+      return;
+    }
+    if (amount > walletBalance) {
+      setWithdrawError(
+        lang === 'fr'
+          ? `Solde insuffisant. Maximum disponible : ${formatXAF(walletBalance)}.`
+          : `Insufficient balance. Max available is ${formatXAF(walletBalance)}.`
+      );
+      return;
+    }
+    if (!isValidCameroonPhone(withdrawPhone)) {
+      setWithdrawError(t('invalidMomoError'));
+      return;
+    }
+
+    setWithdrawError('');
+    setWithdrawing(true);
+    try {
+      const res = await api.requestPayout({
+        amount,
+        network: withdrawNetwork,
+        phone: withdrawPhone,
+      });
+      onPayoutCompleted(res.payout, res.walletBalance);
+      setPayoutModalOpen(false);
+      showNotice(
+        `${formatXAF(amount)} ${lang === 'fr' ? 'envoyés via Fapshi MoMo' : 'disbursed via Fapshi MoMo'} (${res.payout.maskedNumber}).`
+      );
+    } catch (err) {
+      setWithdrawError(err instanceof ApiError ? err.message : 'Fapshi payout failed.');
+    } finally {
+      setWithdrawing(false);
+    }
+  };
+
+  const handleSaveWalletSettings = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!isValidCameroonPhone(walletPhoneInput)) {
+      showNotice(t('invalidMomoError'));
+      return;
+    }
+    setSavingWallet(true);
+    try {
+      const res = await api.updateProfile({
+        momoPhone: walletPhoneInput,
+        momoNetwork: walletNetInput,
+      });
+      onUserUpdated(res.user);
+      setEditingWallet(false);
+      showNotice(
+        lang === 'fr'
+          ? 'Numéro MoMo de retrait mis à jour.'
+          : 'MoMo payout wallet updated successfully.'
+      );
+    } catch (err) {
+      showNotice(err instanceof ApiError ? err.message : 'Could not update MoMo wallet.');
+    } finally {
+      setSavingWallet(false);
+    }
+  };
+
+  const handleAudioFileSelected = (file: File | null) => {
+    setAudioFile(file);
+    if (!file) return;
+    // Auto-extract audio duration in browser
+    const url = URL.createObjectURL(file);
+    const audio = new Audio(url);
+    audio.addEventListener('loadedmetadata', () => {
+      if (Number.isFinite(audio.duration) && audio.duration > 0) {
+        const mins = Math.floor(audio.duration / 60);
+        const secs = Math.floor(audio.duration % 60);
+        setUploadDuration(`${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`);
+      }
+      URL.revokeObjectURL(url);
+    });
+    audio.addEventListener('error', () => URL.revokeObjectURL(url));
+  };
+
+  const handleUploadSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!uploadTitle.trim()) {
+      setUploadError(
+        lang === 'fr'
+          ? 'Entrez un titre avant de publier.'
+          : uploadKind === 'beat'
+            ? 'Enter a beat title before publishing.'
+            : 'Enter a track title before publishing.'
+      );
+      return;
+    }
+
+    const price =
+      uploadKind === 'beat'
+        ? parseInt(uploadLeasePrice || '15000', 10)
+        : parseInt(uploadSongPrice || '500', 10);
+
+    if (!Number.isFinite(price) || price < 100) {
+      setUploadError(
+        lang === 'fr'
+          ? 'Le prix minimum Fapshi est de 100 XAF.'
+          : 'Minimum price is 100 XAF (Fapshi minimum).'
+      );
+      return;
+    }
+
+    setUploadError('');
+    setUploading(true);
+    try {
+      const res = await api.uploadTrack({
+        kind: uploadKind,
+        title: uploadTitle.trim(),
+        genre: uploadGenre,
+        city: uploadCity.trim() || 'Douala',
+        duration: /^\d{2}:\d{2}$/.test(uploadDuration.trim()) ? uploadDuration.trim() : '03:24',
+        price,
+        bpm: uploadKind === 'beat' ? parseInt(uploadBpm || '116', 10) : undefined,
+        musicalKey: uploadKind === 'beat' ? uploadKey.trim() || 'A Minor' : undefined,
+        stemsPrice: uploadKind === 'beat' ? parseInt(uploadStemsPrice || '35000', 10) : undefined,
+        exclusivePrice:
+          uploadKind === 'beat' ? parseInt(uploadExclusivePrice || '120000', 10) : undefined,
+        audioFile,
+        coverFile,
+      });
+
+      onTrackUploaded(res.track);
+      setUploadTitle('');
+      setAudioFile(null);
+      setCoverFile(null);
+      setActiveTab('catalog');
+      showNotice(
+        uploadKind === 'beat'
+          ? lang === 'fr'
+            ? 'Beat publié en direct dans la Boutique Beats.'
+            : 'Beat published live to the Beats Store & Discovery.'
+          : lang === 'fr'
+            ? 'Titre publié en direct sur Découvrir et dans votre Catalogue.'
+            : 'Song published live to Discovery and your Catalog.'
+      );
+    } catch (err) {
+      setUploadError(err instanceof ApiError ? err.message : 'Upload failed.');
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-light-surface text-light-on-surface flex flex-col">
+      {/* Top Studio Header — Obsidian Black */}
+      <header className="px-4 sm:px-6 py-4 bg-studio-black text-white border-b border-studio-border sticky top-0 z-20">
+        <div className="max-w-3xl mx-auto flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={onBackToDiscover}
+              aria-label={t('backToDiscover')}
+              className="w-8 h-8 rounded-md hover:bg-studio-elevated text-studio-muted hover:text-white flex items-center justify-center transition-colors shrink-0"
+            >
+              <ArrowLeft className="w-5 h-5" />
+            </button>
+            <div className="w-8 h-8 rounded-md bg-studio-red text-white flex items-center justify-center shrink-0">
+              <AudioWaveform className="w-[18px] h-[18px]" />
+            </div>
+            <div className="min-w-0">
+              <span className="font-headline text-title-md text-white block truncate">
+                {t('studioTitle')}
+              </span>
+              <span className="font-label text-label-sm text-studio-muted block truncate">
+                {user.name} · {user.city}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <LanguageToggle variant="dark" />
+            <button
+              type="button"
+              onClick={() => setActiveTab('payouts')}
+              className="hidden sm:inline-flex items-center gap-1 rounded-md bg-studio-elevated border border-studio-border text-white px-2.5 py-1 font-label text-label-sm whitespace-nowrap"
+            >
+              <BadgeCheck className="w-3.5 h-3.5 text-studio-red" />
+              <span>Fapshi</span>
+            </button>
+            <button
+              type="button"
+              onClick={onLogout}
+              title={lang === 'fr' ? 'Déconnexion' : 'Sign out'}
+              className="w-8 h-8 rounded-md bg-studio-elevated border border-studio-border text-studio-muted hover:text-white flex items-center justify-center"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Studio Content */}
+      <main className="flex-1 w-full max-w-3xl mx-auto p-4 sm:p-6 pb-24 flex flex-col gap-6">
+        {toast && (
+          <div className="rounded-md bg-studio-black text-white px-4 py-3 flex items-center gap-2 font-label text-label-sm">
+            <CheckCircle2 className="w-4 h-4 text-studio-red shrink-0" />
+            <span>{toast}</span>
+          </div>
+        )}
+
+        {activeTab === 'overview' && (
+          <>
+            {/* MoMo Balance & Instant Withdrawal Card */}
+            <article className="rounded-lg bg-studio-black text-white border border-studio-border p-6 flex flex-col gap-4">
+              <div className="flex items-center justify-between gap-2">
+                <h1 className="font-title text-title-md text-studio-muted">
+                  {t('availableMomoBalance')}
+                </h1>
+                <span className="font-label text-label-sm text-studio-red whitespace-nowrap">
+                  Fapshi Payout API · {gwDetails?.env === 'live' ? 'LIVE' : 'SANDBOX'}
+                </span>
+              </div>
+
+              <div className="flex flex-col gap-1">
+                <p className="font-display text-display-lg-mobile sm:text-display-lg text-white tabular-nums">
+                  {formatXAF(walletBalance)}
+                </p>
+                <p className="font-mono text-mono-sm text-studio-muted tabular-nums">
+                  {user.momoNetwork === 'mtn' ? 'MTN MoMo' : 'Orange Money'} · {user.momoMasked} ·{' '}
+                  {t('songsAndBeatsRev')}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3 pt-1">
+                <button
+                  type="button"
+                  onClick={handleOpenPayoutModal}
+                  className="w-full sm:w-auto sm:min-w-[210px] inline-flex items-center justify-center gap-2 rounded-md bg-studio-red text-white px-6 py-3 font-label text-label-lg transition-colors duration-150 hover:bg-studio-red-hover"
+                >
+                  <span>{t('withdrawToMomo')}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUploadKind('beat');
+                    setActiveTab('upload');
+                  }}
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-md bg-studio-elevated border border-studio-border text-white px-5 py-3 font-label text-label-sm hover:bg-white hover:text-studio-black transition-colors"
+                >
+                  <span>{t('uploadBeatBtn')}</span>
+                </button>
+              </div>
+            </article>
+
+            {/* 2-Column Performance Summary */}
+            <section
+              aria-label="30-day performance"
+              className="grid grid-cols-2 gap-3 sm:gap-4 items-stretch"
+            >
+              <div className="rounded-lg bg-white border border-light-outline-variant p-4 sm:p-5 flex flex-col justify-between gap-1.5">
+                <span className="font-label text-label-sm text-light-on-surface-variant">
+                  {t('streams30d')}
+                </span>
+                <p className="font-headline text-headline-md text-light-on-surface tabular-nums">
+                  {totalStreams.toLocaleString('en-US')}
+                </p>
+                <span className="font-label text-label-sm text-studio-red">
+                  {studioCatalog.length} {lang === 'fr' ? 'sorties actives' : 'live releases'}
+                </span>
+              </div>
+
+              <div className="rounded-lg bg-white border border-light-outline-variant p-4 sm:p-5 flex flex-col justify-between gap-1.5">
+                <span className="font-label text-label-sm text-light-on-surface-variant">
+                  {t('songAndBeatSales')}
+                </span>
+                <p className="font-headline text-headline-md text-light-on-surface tabular-nums">
+                  {directSalesCount.toLocaleString('en-US')}
+                </p>
+                <span className="font-mono text-mono-sm text-light-on-surface tabular-nums">
+                  {formatXAF(directSalesRevenue)}
+                </span>
+              </div>
+            </section>
+
+            {/* Top Earning Songs & Beats */}
+            <section aria-labelledby="top-tracks-heading" className="flex flex-col gap-3">
+              <div className="flex items-center justify-between gap-2">
+                <h2
+                  id="top-tracks-heading"
+                  className="font-headline text-title-lg text-light-on-surface"
+                >
+                  {t('topEarningCatalog')}
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('upload')}
+                  className="font-label text-label-sm text-studio-red hover:underline whitespace-nowrap"
+                >
+                  {t('uploadReleaseBtn')}
+                </button>
+              </div>
+
+              {topEarningItems.length === 0 ? (
+                <div className="rounded-lg bg-white border border-light-outline-variant p-6 text-center">
+                  <p className="font-body text-body-md text-light-on-surface-variant">
+                    {lang === 'fr'
+                      ? 'Aucun titre publié pour l’instant. Uploadez votre premier son ou beat !'
+                      : 'No releases uploaded yet. Upload your first song or beat to start earning 90% via Fapshi MoMo.'}
+                  </p>
+                </div>
+              ) : (
+                <div className="flex flex-col gap-2">
+                  {topEarningItems.map((track) => {
+                    const active = currentTrackId === track.id && isPlaying;
+                    return (
+                      <div
+                        key={track.id}
+                        className="rounded-lg bg-white border border-light-outline-variant p-3 flex items-center justify-between gap-3"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => onPlayTrack(track)}
+                          className="flex items-center gap-3 min-w-0 flex-1 text-left group"
+                        >
+                          <div className="relative w-11 h-11 rounded overflow-hidden shrink-0">
+                            <CoverArt
+                              src={track.cover}
+                              alt={`${track.title} cover`}
+                              fallbackLabel={track.coverAccent?.label}
+                              fallbackFrom={track.coverAccent?.from}
+                              fallbackTo={track.coverAccent?.to}
+                              className="w-11 h-11 object-cover"
+                            />
+                            <div
+                              className={`absolute inset-0 bg-black/55 flex items-center justify-center transition-opacity ${
+                                active ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                              }`}
+                            >
+                              {active ? (
+                                <Pause className="w-4 h-4 text-white fill-current" />
+                              ) : (
+                                <Play className="w-4 h-4 text-white fill-current ml-0.5" />
+                              )}
+                            </div>
+                          </div>
+                          <div className="min-w-0">
+                            <p className="font-title text-title-md text-light-on-surface truncate">
+                              {track.title}
+                            </p>
+                            <p className="font-label text-label-sm text-light-on-surface-variant truncate tabular-nums">
+                              {track.kind === 'beat' ? t('beatWord') : t('songWord')} ·{' '}
+                              {track.streams.toLocaleString('en-US')} {t('playsWord')} · {track.buys}{' '}
+                              {track.kind === 'beat' ? t('licensesWord') : t('buysWord')}
+                            </p>
+                          </div>
+                        </button>
+                        <span className="font-mono text-mono-sm text-studio-red font-semibold tabular-nums shrink-0">
+                          {formatXAF(track.earnings)}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+
+            {/* Recent MoMo Payouts Ledger */}
+            <section aria-labelledby="payouts-heading" className="flex flex-col gap-3">
+              <div className="flex items-center justify-between gap-2">
+                <h2 id="payouts-heading" className="font-headline text-title-lg text-light-on-surface">
+                  {t('recentMomoPayouts')}
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('payouts')}
+                  className="font-label text-label-sm text-studio-red hover:underline whitespace-nowrap"
+                >
+                  {lang === 'fr' ? 'Voir Fapshi & retraits' : 'Gateway & full ledger'}
+                </button>
+              </div>
+
+              <div className="rounded-lg bg-white border border-light-outline-variant divide-y divide-light-outline-variant">
+                {payouts.length === 0 ? (
+                  <div className="p-5 text-center font-body text-body-md text-light-on-surface-variant">
+                    {lang === 'fr' ? 'Aucun retrait effectué.' : 'No Fapshi MoMo payouts yet.'}
+                  </div>
+                ) : (
+                  payouts.slice(0, 4).map((p) => (
+                    <div key={p.id} className="p-4 flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        {p.status === 'Failed' ? (
+                          <AlertCircle className="w-5 h-5 text-studio-red shrink-0" />
+                        ) : (
+                          <CheckCircle2 className="w-5 h-5 text-studio-red shrink-0" />
+                        )}
+                        <div className="min-w-0">
+                          <p className="font-label text-label-lg text-light-on-surface truncate">
+                            {p.network === 'mtn' ? 'MTN MoMo' : 'Orange Money'} · {p.maskedNumber}
+                          </p>
+                          <p className="font-mono text-mono-sm text-light-on-surface-variant tabular-nums truncate">
+                            {p.dateLabel} · {p.status}
+                            {p.fapshiTransId ? ` · ${p.fapshiTransId}` : ''}
+                          </p>
+                        </div>
+                      </div>
+                      <span className="font-mono text-mono-md text-light-on-surface tabular-nums shrink-0">
+                        {formatXAF(p.amount)}
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
+            </section>
+          </>
+        )}
+
+        {activeTab === 'catalog' && (
+          <section className="flex flex-col gap-5">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h1 className="font-headline text-headline-md text-light-on-surface">
+                  {t('yourCatalogTitle')}
+                </h1>
+                <p className="font-body text-body-md text-light-on-surface-variant">
+                  {t('catalogSub', { songs: studioSongs.length, beats: studioBeats.length })}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveTab('upload')}
+                className="rounded-md bg-studio-red text-white px-4 py-2 font-label text-label-sm hover:bg-studio-red-hover transition-colors whitespace-nowrap shrink-0"
+              >
+                {t('uploadShort')}
+              </button>
+            </div>
+
+            <div className="rounded-lg bg-white border border-light-outline-variant divide-y divide-light-outline-variant">
+              {studioCatalog.map((track) => {
+                const active = currentTrackId === track.id && isPlaying;
+                const priceOptions =
+                  track.kind === 'beat'
+                    ? [10000, 15000, 20000, 25000, 35000]
+                    : [300, 500, 750, 1000, 1500];
+                return (
+                  <div
+                    key={track.id}
+                    className="p-4 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => onPlayTrack(track)}
+                      className="flex items-center gap-3 min-w-0 flex-1 text-left"
+                    >
+                      <CoverArt
+                        src={track.cover}
+                        alt={track.title}
+                        fallbackLabel={track.coverAccent?.label}
+                        fallbackFrom={track.coverAccent?.from}
+                        fallbackTo={track.coverAccent?.to}
+                        className="w-12 h-12 rounded-md object-cover shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <p className="font-title text-title-md text-light-on-surface truncate flex items-center gap-1.5">
+                          <span>{track.title}</span>
+                          {active && <Pause className="w-3.5 h-3.5 text-studio-red fill-current" />}
+                        </p>
+                        <p className="font-label text-label-sm text-light-on-surface-variant tabular-nums">
+                          {track.kind === 'beat' ? `${t('beatWord')} · ${track.bpm} BPM` : track.genreLabel} ·{' '}
+                          {track.streams.toLocaleString('en-US')} {t('playsWord')} · {track.buys}{' '}
+                          {track.kind === 'beat' ? t('licensesWord') : t('buysWord')}
+                          {track.audioUrl ? ' · Master Audio' : ''}
+                        </p>
+                      </div>
+                    </button>
+
+                    <div className="flex items-center gap-3 shrink-0">
+                      <select
+                        aria-label={`Price for ${track.title}`}
+                        value={priceOptions.includes(track.price) ? track.price : priceOptions[1]}
+                        onChange={async (e) => {
+                          const nextPrice = Number(e.target.value);
+                          try {
+                            const res = await api.updateTrackPrice(track.id, nextPrice);
+                            onTrackPriceUpdated(res.track);
+                            showNotice(
+                              lang === 'fr'
+                                ? `Tarif mis à jour : ${formatXAF(nextPrice)}.`
+                                : `Updated "${track.title}" price to ${formatXAF(nextPrice)}.`
+                            );
+                          } catch (err) {
+                            showNotice(err instanceof ApiError ? err.message : 'Update failed.');
+                          }
+                        }}
+                        className="rounded-md border border-light-outline-variant bg-white px-2.5 py-1.5 font-mono text-mono-sm text-light-on-surface tabular-nums"
+                      >
+                        {priceOptions.map((val) => (
+                          <option key={val} value={val}>
+                            {formatXAF(val)}
+                          </option>
+                        ))}
+                      </select>
+                      <span className="font-mono text-mono-sm text-studio-red font-semibold tabular-nums w-24 text-right">
+                        {formatXAF(track.earnings)}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {activeTab === 'upload' && (
+          <section className="flex flex-col gap-4">
+            <div>
+              <h1 className="font-headline text-headline-md text-light-on-surface">
+                {t('uploadHeading')}
+              </h1>
+              <p className="font-body text-body-md text-light-on-surface-variant">
+                {t('uploadSub')}
+              </p>
+            </div>
+
+            {/* Song vs Beat Toggle */}
+            <div className="grid grid-cols-2 gap-2 bg-white border border-light-outline-variant p-1 rounded-md">
+              <button
+                type="button"
+                onClick={() => setUploadKind('song')}
+                className={`py-2.5 rounded font-label text-label-lg transition-colors ${
+                  uploadKind === 'song'
+                    ? 'bg-studio-black text-white'
+                    : 'text-light-on-surface-variant hover:text-light-on-surface'
+                }`}
+              >
+                {t('uploadSongTab')}
+              </button>
+              <button
+                type="button"
+                onClick={() => setUploadKind('beat')}
+                className={`py-2.5 rounded font-label text-label-lg transition-colors ${
+                  uploadKind === 'beat'
+                    ? 'bg-studio-red text-white'
+                    : 'text-light-on-surface-variant hover:text-light-on-surface'
+                }`}
+              >
+                {t('uploadBeatTab')}
+              </button>
+            </div>
+
+            <form
+              onSubmit={(e) => void handleUploadSubmit(e)}
+              className="rounded-lg bg-white border border-light-outline-variant p-5 sm:p-6 flex flex-col gap-4"
+            >
+              {/* Real Audio & Cover Art File Upload */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="rounded-md border border-dashed border-light-outline-variant bg-light-surface-container-low p-3.5 flex items-center gap-3 cursor-pointer hover:border-studio-black transition-colors">
+                  <FileAudio className="w-5 h-5 text-studio-red shrink-0" />
+                  <div className="min-w-0 flex-1">
+                    <p className="font-label text-label-sm text-light-on-surface truncate">
+                      {audioFile
+                        ? audioFile.name
+                        : lang === 'fr'
+                          ? 'Fichier Audio (MP3 / WAV)'
+                          : 'Master Audio (MP3 / WAV)'}
+                    </p>
+                    <p className="font-body text-[11px] text-light-on-surface-variant">
+                      {audioFile
+                        ? `${(audioFile.size / (1024 * 1024)).toFixed(2)} MB`
+                        : 'Max 50 MB · Streamed & sold lossless'}
+                    </p>
+                  </div>
+                  <input
+                    type="file"
+                    accept="audio/*,.mp3,.wav,.flac,.m4a,.ogg"
+                    className="hidden"
+                    onChange={(e) => handleAudioFileSelected(e.target.files?.[0] || null)}
+                  />
+                </label>
+
+                <label className="rounded-md border border-dashed border-light-outline-variant bg-light-surface-container-low p-3.5 flex items-center gap-3 cursor-pointer hover:border-studio-black transition-colors">
+                  <ImageIcon className="w-5 h-5 text-studio-red shrink-0" />
+                  <div className="min-w-0 flex-1">
+                    <p className="font-label text-label-sm text-light-on-surface truncate">
+                      {coverFile
+                        ? coverFile.name
+                        : lang === 'fr'
+                          ? 'Pochette (JPG / PNG)'
+                          : 'Cover Art (JPG / PNG)'}
+                    </p>
+                    <p className="font-body text-[11px] text-light-on-surface-variant">
+                      {coverFile ? `${Math.round(coverFile.size / 1024)} KB` : 'Square 1000×1000 recommended'}
+                    </p>
+                  </div>
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    className="hidden"
+                    onChange={(e) => setCoverFile(e.target.files?.[0] || null)}
+                  />
+                </label>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <label
+                  htmlFor="upload-title"
+                  className="font-label text-label-sm text-light-on-surface-variant"
+                >
+                  {uploadKind === 'beat' ? t('beatTitleLabel') : t('songTitleLabel')}
+                </label>
+                <input
+                  id="upload-title"
+                  type="text"
+                  value={uploadTitle}
+                  onChange={(e) => {
+                    setUploadTitle(e.target.value);
+                    if (uploadError) setUploadError('');
+                  }}
+                  placeholder={
+                    uploadKind === 'beat'
+                      ? 'e.g. Bonapriso Bounce (Afropop × Makossa Beat)'
+                      : 'e.g. Douala Midnight'
+                  }
+                  className="rounded-md border border-light-outline-variant bg-white px-3.5 py-2.5 font-body text-body-md text-light-on-surface focus:border-studio-black outline-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="flex flex-col gap-1.5">
+                  <label
+                    htmlFor="upload-genre"
+                    className="font-label text-label-sm text-light-on-surface-variant"
+                  >
+                    {t('genreLabel')}
+                  </label>
+                  <select
+                    id="upload-genre"
+                    value={uploadGenre}
+                    onChange={(e) => setUploadGenre(e.target.value as Genre)}
+                    className="rounded-md border border-light-outline-variant bg-white px-3.5 py-2.5 font-body text-body-md text-light-on-surface"
+                  >
+                    <option value="makossa">Makossa</option>
+                    <option value="afropop">Afropop</option>
+                    <option value="bikutsi">Bikutsi</option>
+                    <option value="mbole">Mbole</option>
+                  </select>
+                </div>
+
+                <div className="flex flex-col gap-1.5">
+                  <label
+                    htmlFor="upload-city"
+                    className="font-label text-label-sm text-light-on-surface-variant"
+                  >
+                    {t('cityLabel')}
+                  </label>
+                  <input
+                    id="upload-city"
+                    type="text"
+                    value={uploadCity}
+                    onChange={(e) => setUploadCity(e.target.value)}
+                    placeholder="Douala"
+                    className="rounded-md border border-light-outline-variant bg-white px-3.5 py-2.5 font-body text-body-md text-light-on-surface"
+                  />
+                </div>
+              </div>
+
+              {uploadKind === 'beat' ? (
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div className="flex flex-col gap-1.5">
+                      <label htmlFor="upload-bpm" className="font-label text-label-sm text-light-on-surface-variant">
+                        BPM
+                      </label>
+                      <input
+                        id="upload-bpm"
+                        type="number"
+                        min={70}
+                        max={180}
+                        value={uploadBpm}
+                        onChange={(e) => setUploadBpm(e.target.value)}
+                        className="rounded-md border border-light-outline-variant bg-white px-3.5 py-2.5 font-mono text-mono-md text-light-on-surface tabular-nums"
+                      />
+                    </div>
+                    <div className="flex flex-col gap-1.5">
+                      <label htmlFor="upload-key" className="font-label text-label-sm text-light-on-surface-variant">
+                        {t('musicalKeyLabel')}
+                      </label>
+                      <input
+                        id="upload-key"
+                        type="text"
+                        value={uploadKey}
+                        onChange={(e) => setUploadKey(e.target.value)}
+                        placeholder="A Minor"
+                        className="rounded-md border border-light-outline-variant bg-white px-3.5 py-2.5 font-mono text-mono-md text-light-on-surface"
+                      />
+                    </div>
+                    <div className="flex flex-col gap-1.5">
+                      <label htmlFor="upload-duration" className="font-label text-label-sm text-light-on-surface-variant">
+                        {t('durationLabel')}
+                      </label>
+                      <input
+                        id="upload-duration"
+                        type="text"
+                        value={uploadDuration}
+                        onChange={(e) => setUploadDuration(e.target.value)}
+                        className="rounded-md border border-light-outline-variant bg-white px-3.5 py-2.5 font-mono text-mono-md text-light-on-surface tabular-nums"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div className="flex flex-col gap-1.5">
+                      <label htmlFor="upload-lease" className="font-label text-label-sm text-light-on-surface-variant">
+                        {t('mp3LeaseLabel')}
+                      </label>
+                      <input
+                        id="upload-lease"
+                        type="number"
+                        min={1000}
+                        step={500}
+                        value={uploadLeasePrice}
+                        onChange={(e) => setUploadLeasePrice(e.target.value)}
+                        className="rounded-md border border-light-outline-variant bg-white px-3.5 py-2.5 font-mono text-mono-md text-light-on-surface tabular-nums"
+                      />
+                    </div>
+                    <div className="flex flex-col gap-1.5">
+                      <label htmlFor="upload-stems" className="font-label text-label-sm text-light-on-surface-variant">
+                        {t('wavStemsLabel')}
+                      </label>
+                      <input
+                        id="upload-stems"
+                        type="number"
+                        min={2000}
+                        step={1000}
+                        value={uploadStemsPrice}
+                        onChange={(e) => setUploadStemsPrice(e.target.value)}
+                        className="rounded-md border border-light-outline-variant bg-white px-3.5 py-2.5 font-mono text-mono-md text-light-on-surface tabular-nums"
+                      />
+                    </div>
+                    <div className="flex flex-col gap-1.5">
+                      <label htmlFor="upload-exclusive" className="font-label text-label-sm text-light-on-surface-variant">
+                        {t('exclusiveLabel')}
+                      </label>
+                      <input
+                        id="upload-exclusive"
+                        type="number"
+                        min={10000}
+                        step={5000}
+                        value={uploadExclusivePrice}
+                        onChange={(e) => setUploadExclusivePrice(e.target.value)}
+                        className="rounded-md border border-light-outline-variant bg-white px-3.5 py-2.5 font-mono text-mono-md text-light-on-surface tabular-nums"
+                      />
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="flex flex-col gap-1.5">
+                    <label htmlFor="upload-duration" className="font-label text-label-sm text-light-on-surface-variant">
+                      {t('durationLabel')}
+                    </label>
+                    <input
+                      id="upload-duration"
+                      type="text"
+                      value={uploadDuration}
+                      onChange={(e) => setUploadDuration(e.target.value)}
+                      className="rounded-md border border-light-outline-variant bg-white px-3.5 py-2.5 font-mono text-mono-md text-light-on-surface tabular-nums"
+                    />
+                  </div>
+
+                  <div className="flex flex-col gap-1.5">
+                    <label htmlFor="upload-price" className="font-label text-label-sm text-light-on-surface-variant">
+                      {t('trackPriceLabel')}
+                    </label>
+                    <input
+                      id="upload-price"
+                      type="number"
+                      min={100}
+                      step={50}
+                      value={uploadSongPrice}
+                      onChange={(e) => setUploadSongPrice(e.target.value)}
+                      className="rounded-md border border-light-outline-variant bg-white px-3.5 py-2.5 font-mono text-mono-md text-light-on-surface tabular-nums"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {uploadError && <p className="font-body text-xs text-studio-red">{uploadError}</p>}
+
+              <p className="font-body text-body-md text-light-on-surface-variant">
+                {t('creatorShareNote', {
+                  unit: uploadKind === 'beat' ? t('unitLease') : t('unitDownload'),
+                })}{' '}
+                <strong className="font-mono text-studio-red tabular-nums">
+                  {formatXAF(
+                    Math.round(
+                      Math.max(
+                        0,
+                        Number(uploadKind === 'beat' ? uploadLeasePrice : uploadSongPrice) || 0
+                      ) * 0.9
+                    )
+                  )}
+                </strong>
+              </p>
+
+              <button
+                type="submit"
+                disabled={uploading}
+                className="w-full sm:w-auto sm:self-start rounded-md bg-studio-red text-white px-6 py-3 font-label text-label-lg hover:bg-studio-red-hover transition-colors disabled:opacity-60 inline-flex items-center justify-center gap-2"
+              >
+                {uploading && <Loader2 className="w-4 h-4 animate-spin" />}
+                <span>
+                  {uploading
+                    ? lang === 'fr'
+                      ? 'Publication...'
+                      : 'Publishing...'
+                    : uploadKind === 'beat'
+                      ? t('publishBeat')
+                      : t('publishSong')}
+                </span>
+              </button>
+            </form>
+          </section>
+        )}
+
+        {activeTab === 'payouts' && (
+          <section className="flex flex-col gap-4">
+            <div className="rounded-lg bg-studio-black text-white p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <p className="font-label text-label-sm text-studio-muted">
+                  {t('availableMomoBalance')}
+                </p>
+                <p className="font-display text-display-lg-mobile text-white tabular-nums mt-0.5">
+                  {formatXAF(walletBalance)}
+                </p>
+                <p className="font-mono text-mono-sm text-studio-muted mt-1">
+                  {user.momoNetwork === 'mtn' ? 'MTN MoMo' : 'Orange Money'} · {user.momoMasked}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingWallet((v) => !v)}
+                  className="rounded-md bg-studio-elevated border border-studio-border text-white px-4 py-3 font-label text-label-sm hover:bg-white hover:text-studio-black transition-colors"
+                >
+                  {lang === 'fr' ? 'Modifier MoMo' : 'Edit Wallet'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleOpenPayoutModal}
+                  className="rounded-md bg-studio-red text-white px-6 py-3 font-label text-label-lg hover:bg-studio-red-hover transition-colors whitespace-nowrap"
+                >
+                  {t('withdrawToMomo')}
+                </button>
+              </div>
+            </div>
+
+            {editingWallet && (
+              <form
+                onSubmit={(e) => void handleSaveWalletSettings(e)}
+                className="rounded-lg bg-white border border-light-outline-variant p-4 flex flex-wrap items-end gap-3"
+              >
+                <div className="flex flex-col gap-1">
+                  <label className="font-label text-label-sm text-light-on-surface-variant">
+                    Network
+                  </label>
+                  <select
+                    value={walletNetInput}
+                    onChange={(e) => setWalletNetInput(e.target.value as MoMoNetwork)}
+                    className="rounded-md border border-light-outline-variant bg-white px-3 py-2 font-label text-label-sm"
+                  >
+                    <option value="mtn">MTN MoMo</option>
+                    <option value="orange">Orange Money</option>
+                  </select>
+                </div>
+                <div className="flex-1 min-w-[180px] flex flex-col gap-1">
+                  <label className="font-label text-label-sm text-light-on-surface-variant">
+                    Cameroon MoMo Number
+                  </label>
+                  <input
+                    type="tel"
+                    value={walletPhoneInput}
+                    onChange={(e) => setWalletPhoneInput(e.target.value)}
+                    placeholder="677412890"
+                    className="rounded-md border border-light-outline-variant bg-white px-3 py-2 font-mono text-mono-sm"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={savingWallet}
+                  className="rounded-md bg-studio-black text-white px-4 py-2 font-label text-label-sm hover:bg-studio-red transition-colors"
+                >
+                  {savingWallet ? 'Saving...' : 'Save Wallet'}
+                </button>
+              </form>
+            )}
+
+            {/* Fapshi Gateway Live Diagnostic Card */}
+            {gwDetails && (
+              <div className="rounded-lg bg-white border border-light-outline-variant p-4 sm:p-5 flex flex-col gap-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Radio className="w-4 h-4 text-studio-red" />
+                    <h3 className="font-title text-title-md text-light-on-surface">
+                      Fapshi MoMo Gateway Status
+                    </h3>
+                  </div>
+                  <span className="font-mono text-xs uppercase px-2 py-0.5 rounded bg-studio-black text-white">
+                    {gwDetails.env}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                  <div className="rounded-md bg-light-surface-container-low border border-light-outline-variant p-3">
+                    <p className="font-label text-light-on-surface-variant">Collection Service</p>
+                    <p className="font-mono text-light-on-surface mt-0.5">
+                      {gwDetails.collectionConfigured
+                        ? `Connected (${gwDetails.collectionApiUserMasked})`
+                        : 'Not configured in .env'}
+                    </p>
+                    {gwDetails.balances?.collection !== null &&
+                      gwDetails.balances?.collection !== undefined && (
+                        <p className="font-mono text-studio-red mt-1">
+                          Fapshi Balance: {formatXAF(gwDetails.balances.collection)}
+                        </p>
+                      )}
+                  </div>
+                  <div className="rounded-md bg-light-surface-container-low border border-light-outline-variant p-3">
+                    <p className="font-label text-light-on-surface-variant">Payout Service</p>
+                    <p className="font-mono text-light-on-surface mt-0.5">
+                      {gwDetails.payoutConfigured
+                        ? `Connected (${gwDetails.payoutApiUserMasked})`
+                        : 'Not configured in .env'}
+                    </p>
+                    {gwDetails.balances?.payout !== null &&
+                      gwDetails.balances?.payout !== undefined && (
+                        <p className="font-mono text-studio-red mt-1">
+                          Fapshi Payout Balance: {formatXAF(gwDetails.balances.payout)}
+                        </p>
+                      )}
+                  </div>
+                </div>
+                <div className="font-mono text-[11px] text-light-on-surface-variant break-all">
+                  Webhook URL: <span className="text-light-on-surface">{gwDetails.webhookUrl}</span>
+                </div>
+              </div>
+            )}
+
+            <div className="flex items-center justify-between">
+              <h2 className="font-headline text-title-lg text-light-on-surface">
+                {t('payoutLedger')}
+              </h2>
+              <span className="font-label text-label-sm text-light-on-surface-variant tabular-nums">
+                {t('settlementsZeroFee', { count: payouts.length })}
+              </span>
+            </div>
+
+            <div className="rounded-lg bg-white border border-light-outline-variant divide-y divide-light-outline-variant">
+              {payouts.length === 0 ? (
+                <div className="p-6 text-center font-body text-body-md text-light-on-surface-variant">
+                  {lang === 'fr' ? 'Aucun retrait enregistré.' : 'No Fapshi payouts recorded yet.'}
+                </div>
+              ) : (
+                payouts.map((p) => (
+                  <div key={p.id} className="p-4 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      {p.status === 'Failed' ? (
+                        <AlertCircle className="w-5 h-5 text-studio-red shrink-0" />
+                      ) : (
+                        <CheckCircle2 className="w-5 h-5 text-studio-red shrink-0" />
+                      )}
+                      <div className="min-w-0">
+                        <p className="font-label text-label-lg text-light-on-surface truncate">
+                          {p.network === 'mtn' ? 'MTN MoMo' : 'Orange Money'} · {p.maskedNumber}
+                        </p>
+                        <p className="font-mono text-mono-sm text-light-on-surface-variant tabular-nums truncate">
+                          {p.dateLabel} · {p.status}
+                          {p.fapshiTransId ? ` · ${p.fapshiTransId}` : ''}
+                        </p>
+                        {p.failureReason && (
+                          <p className="font-body text-xs text-studio-red mt-0.5">{p.failureReason}</p>
+                        )}
+                      </div>
+                    </div>
+                    <span className="font-mono text-mono-md text-light-on-surface tabular-nums shrink-0">
+                      {formatXAF(p.amount)}
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
+          </section>
+        )}
+      </main>
+
+      {/* Sticky Bottom Studio Navigation */}
+      <nav
+        aria-label="Creator Studio navigation"
+        className="fixed bottom-0 inset-x-0 z-20 bg-white border-t border-light-outline-variant"
+      >
+        <div className="max-w-3xl mx-auto px-4 py-2 grid grid-cols-4 gap-1">
+          {[
+            { id: 'overview' as StudioTab, label: t('tabOverview'), icon: LayoutDashboard },
+            { id: 'catalog' as StudioTab, label: t('tabCatalog'), icon: Disc3 },
+            { id: 'upload' as StudioTab, label: t('tabUpload'), icon: CloudUpload },
+            { id: 'payouts' as StudioTab, label: t('tabPayouts'), icon: Banknote },
+          ].map(({ id, label, icon: Icon }) => {
+            const active = activeTab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setActiveTab(id)}
+                className={`flex flex-col items-center gap-1 py-1 rounded-md transition-colors ${
+                  active
+                    ? 'text-studio-red'
+                    : 'text-light-on-surface-variant hover:text-light-on-surface'
+                }`}
+              >
+                <Icon className="w-[21px] h-[21px]" />
+                <span className="font-label text-label-sm">{label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      {/* Real Fapshi MoMo Payout Sheet */}
+      {payoutModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-end sm:items-center justify-center sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="payout-sheet-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !withdrawing) setPayoutModalOpen(false);
+          }}
+        >
+          <div className="w-full max-w-md rounded-t-xl sm:rounded-lg bg-white border border-light-outline-variant p-6 flex flex-col gap-5 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 id="payout-sheet-title" className="font-headline text-title-lg text-light-on-surface">
+                  {t('withdrawToMomo')}
+                </h3>
+                <p className="font-mono text-[11px] text-light-on-surface-variant">
+                  Fapshi POST /payout · 100 – 500,000 XAF
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label={t('close')}
+                onClick={() => !withdrawing && setPayoutModalOpen(false)}
+                className="w-8 h-8 rounded-md hover:bg-light-surface-container-low flex items-center justify-center text-light-on-surface-variant"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="flex flex-col gap-2">
+              <span className="font-label text-label-sm text-light-on-surface-variant">
+                {t('momoWalletNetwork')}
+              </span>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setWithdrawNetwork('mtn')}
+                  className={`rounded-md px-3 py-2 font-label text-label-sm transition-colors ${
+                    withdrawNetwork === 'mtn'
+                      ? 'bg-studio-black text-white'
+                      : 'bg-light-surface-container-low border border-light-outline-variant text-light-on-surface'
+                  }`}
+                >
+                  MTN MoMo
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setWithdrawNetwork('orange')}
+                  className={`rounded-md px-3 py-2 font-label text-label-sm transition-colors ${
+                    withdrawNetwork === 'orange'
+                      ? 'bg-studio-black text-white'
+                      : 'bg-light-surface-container-low border border-light-outline-variant text-light-on-surface'
+                  }`}
+                >
+                  Orange Money
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <label
+                htmlFor="withdraw-phone"
+                className="font-label text-label-sm text-light-on-surface-variant"
+              >
+                {t('cameroonMomoNumber')}
+              </label>
+              <input
+                id="withdraw-phone"
+                type="tel"
+                value={withdrawPhone}
+                onChange={(e) => {
+                  setWithdrawPhone(e.target.value);
+                  if (withdrawError) setWithdrawError('');
+                }}
+                placeholder="677412890"
+                className="rounded-md border border-light-outline-variant bg-white px-3.5 py-2.5 font-mono text-mono-md text-light-on-surface tabular-nums focus:border-studio-black outline-none"
+              />
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center justify-between">
+                <label
+                  htmlFor="withdraw-amount"
+                  className="font-label text-label-sm text-light-on-surface-variant"
+                >
+                  {t('amountXaf')}
+                </label>
+                <span className="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">
+                  {t('availLabel')} {formatXAF(walletBalance)}
+                </span>
+              </div>
+              <input
+                id="withdraw-amount"
+                type="number"
+                min={100}
+                max={500000}
+                value={withdrawAmount}
+                onChange={(e) => {
+                  setWithdrawAmount(e.target.value);
+                  if (withdrawError) setWithdrawError('');
+                }}
+                className="rounded-md border border-light-outline-variant bg-white px-3.5 py-2.5 font-mono text-mono-md text-light-on-surface tabular-nums focus:border-studio-black outline-none"
+              />
+              <div className="flex items-center gap-2 pt-1">
+                {[10000, 50000].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => {
+                      setWithdrawAmount(String(Math.min(preset, walletBalance)));
+                      setWithdrawError('');
+                    }}
+                    className="rounded-md bg-light-surface-container-low border border-light-outline-variant px-3 py-1 font-mono text-mono-sm text-light-on-surface hover:bg-studio-black hover:text-white tabular-nums transition-colors"
+                  >
+                    {preset.toLocaleString('en-US')}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setWithdrawAmount(String(Math.min(500000, walletBalance)));
+                    setWithdrawError('');
+                  }}
+                  className="rounded-md bg-light-surface-container-low border border-light-outline-variant px-3 py-1 font-label text-label-sm text-light-on-surface hover:bg-studio-black hover:text-white transition-colors"
+                >
+                  Max
+                </button>
+              </div>
+              {withdrawError && (
+                <p className="font-body text-xs text-studio-red mt-1">{withdrawError}</p>
+              )}
+            </div>
+
+            <button
+              type="button"
+              disabled={withdrawing}
+              onClick={() => void handleConfirmPayout()}
+              className="w-full rounded-md bg-studio-red text-white px-6 py-3 font-label text-label-lg hover:bg-studio-red-hover transition-colors disabled:opacity-60 inline-flex items-center justify-center gap-2"
+            >
+              {withdrawing && <Loader2 className="w-4 h-4 animate-spin" />}
+              <span>
+                {withdrawing
+                  ? lang === 'fr'
+                    ? 'Envoi via Fapshi...'
+                    : 'Disbursing via Fapshi...'
+                  : t('sendInstantPayout')}
+              </span>
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

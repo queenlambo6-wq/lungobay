@@ -1,0 +1,758 @@
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import {
+  AudioWaveform,
+  Compass,
+  Sliders,
+  TrendingUp,
+  Library,
+  Mic,
+  ArrowRight,
+  X,
+  BadgeCheck,
+  User as UserIcon,
+  CheckCircle2,
+  Loader2,
+  Radio,
+} from 'lucide-react';
+import {
+  AppView,
+  ArtistProfile,
+  AuthUser,
+  CatalogItemKind,
+  FapshiGatewayStatus,
+  Genre,
+  PayoutRecord,
+  PurchaseRecord,
+  ReleaseEP,
+  StudioTab,
+  Track,
+} from './types';
+import {
+  FEATURED_EP,
+  INITIAL_ARTISTS,
+  INITIAL_CHART_TRACK_IDS,
+  INITIAL_TRACKS,
+  formatXAF,
+} from './data/catalog';
+import { audioEngine, downloadTrackWav } from './utils/audioEngine';
+import { DiscoverView } from './components/DiscoverView';
+import { BeatsStoreView } from './components/BeatsStoreView';
+import { TopChartSidebar } from './components/TopChartSidebar';
+import { PlayerDock } from './components/PlayerDock';
+import { BuyModal } from './components/BuyModal';
+import { CheckoutView } from './components/CheckoutView';
+import { ArtistStudioView } from './components/ArtistStudioView';
+import { ArtistsView, ChartsView, LibraryView } from './components/SecondaryViews';
+import { AuthModal } from './components/AuthModal';
+import { LanguageToggle, useI18n } from './i18n';
+import { api } from './api/client';
+
+export default function App() {
+  const { t, lang } = useI18n();
+
+  const [view, setView] = useState<AppView>('discover');
+  const [studioInitialTab, setStudioInitialTab] = useState<StudioTab>('overview');
+  const [studioUploadKind, setStudioUploadKind] = useState<CatalogItemKind>('song');
+
+  // Server-backed state
+  const [bootstrapped, setBootstrapped] = useState(false);
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [tracks, setTracks] = useState<Track[]>(INITIAL_TRACKS);
+  const [featuredEp, setFeaturedEp] = useState<ReleaseEP>(FEATURED_EP);
+  const [artists, setArtists] = useState<ArtistProfile[]>(INITIAL_ARTISTS);
+  const [purchasedList, setPurchasedList] = useState<string[]>([]);
+  const [purchases, setPurchases] = useState<PurchaseRecord[]>([]);
+  const [payouts, setPayouts] = useState<PayoutRecord[]>([]);
+  const [fapshiStatus, setFapshiStatus] = useState<FapshiGatewayStatus | null>(null);
+
+  // Discovery controls
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedGenre, setSelectedGenre] = useState<'all' | Genre>('all');
+  const [showAllReleases, setShowAllReleases] = useState(false);
+
+  // Player controls
+  const [currentTrackId, setCurrentTrackId] = useState<string>(INITIAL_TRACKS[0].id);
+  const [isPlaying, setIsPlaying] = useState<boolean>(false);
+  const [progressSec, setProgressSec] = useState<number>(0);
+  const [isMuted, setIsMuted] = useState<boolean>(false);
+  const recordedStreamIds = useRef<Set<string>>(new Set());
+
+  // Modals & Drawers
+  const [buyModalTrack, setBuyModalTrack] = useState<Track | null>(null);
+  const [checkoutOption, setCheckoutOption] = useState<'ep' | 'single'>('ep');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
+  const [momoInfoOpen, setMomoInfoOpen] = useState<boolean>(false);
+  const [authModalOpen, setAuthModalOpen] = useState<boolean>(false);
+  const [globalNotice, setGlobalNotice] = useState<string>('');
+
+  const showGlobalNotice = useCallback((msg: string) => {
+    setGlobalNotice(msg);
+    window.setTimeout(() => setGlobalNotice(''), 6000);
+  }, []);
+
+  const refreshBootstrap = useCallback(async () => {
+    try {
+      const data = await api.bootstrap();
+      setUser(data.user);
+      if (data.tracks.length > 0) setTracks(data.tracks);
+      if (data.featuredEp) setFeaturedEp(data.featuredEp);
+      if (data.artists.length > 0) setArtists(data.artists);
+      setPurchasedList(data.purchasedTrackIds);
+      setPurchases(data.purchases);
+      setPayouts(data.payouts);
+      setFapshiStatus(data.fapshi);
+    } catch {
+      // Keep fallback UI visible if backend temporarily restarts
+    } finally {
+      setBootstrapped(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshBootstrap();
+  }, [refreshBootstrap]);
+
+  // Automatically verify return from Fapshi Hosted Checkout (?fapshi_tx=...)
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const returningTx = params.get('fapshi_tx');
+    if (!returningTx) return;
+
+    const cleanUrl = window.location.pathname;
+    window.history.replaceState({}, '', cleanUrl);
+
+    api
+      .getPaymentStatus(returningTx)
+      .then((res) => {
+        if (res.status === 'SUCCESSFUL') {
+          showGlobalNotice(
+            lang === 'fr'
+              ? `Paiement Fapshi confirmé pour "${res.title}" (${res.fapshiTransId}). Téléchargement débloqué !`
+              : `Fapshi payment confirmed for "${res.title}" (${res.fapshiTransId}). Download unlocked!`
+          );
+          setView('library');
+          void refreshBootstrap();
+        } else {
+          showGlobalNotice(
+            lang === 'fr'
+              ? `Statut Fapshi (${res.fapshiTransId || returningTx}) : ${res.status}`
+              : `Fapshi payment status (${res.fapshiTransId || returningTx}): ${res.status}`
+          );
+        }
+      })
+      .catch(() => {});
+  }, [lang, refreshBootstrap, showGlobalNotice]);
+
+  const purchasedTrackIds = useMemo(() => new Set(purchasedList), [purchasedList]);
+
+  const currentTrack = useMemo(
+    () => tracks.find((t) => t.id === currentTrackId) || tracks[0],
+    [tracks, currentTrackId]
+  );
+
+  const chartTracks = useMemo(() => {
+    const curated = INITIAL_CHART_TRACK_IDS.map((id) => tracks.find((t) => t.id === id)).filter(
+      (t): t is Track => Boolean(t)
+    );
+    return curated.length > 0 ? curated : [...tracks].sort((a, b) => b.streams - a.streams).slice(0, 5);
+  }, [tracks]);
+
+  const beats = useMemo(() => tracks.filter((t) => t.kind === 'beat'), [tracks]);
+
+  // Sync playback timer
+  useEffect(() => {
+    if (!isPlaying) {
+      audioEngine.stop();
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setProgressSec((prev) => {
+        if (prev + 1 >= currentTrack.durationSec) {
+          const idx = tracks.findIndex((t) => t.id === currentTrack.id);
+          const next = tracks[(idx + 1) % tracks.length];
+          setCurrentTrackId(next.id);
+          audioEngine.start(next);
+          return 0;
+        }
+        return prev + 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [isPlaying, currentTrack, tracks]);
+
+  useEffect(() => {
+    audioEngine.setMuted(isMuted);
+  }, [isMuted]);
+
+  useEffect(() => {
+    return () => audioEngine.stop();
+  }, []);
+
+  const recordStreamOnce = useCallback((track: Track) => {
+    if (recordedStreamIds.current.has(track.id)) return;
+    recordedStreamIds.current.add(track.id);
+    api
+      .recordStream(track.id)
+      .then((res) => {
+        setTracks((prev) =>
+          prev.map((tr) => (tr.id === track.id ? { ...tr, streams: res.streams } : tr))
+        );
+      })
+      .catch(() => {});
+  }, []);
+
+  const handlePlayTrack = useCallback(
+    (track: Track) => {
+      if (track.id === currentTrackId && isPlaying) {
+        setIsPlaying(false);
+        audioEngine.stop();
+        return;
+      }
+      if (track.id !== currentTrackId) {
+        setCurrentTrackId(track.id);
+        setProgressSec(0);
+      }
+      setIsPlaying(true);
+      audioEngine.start(track);
+      recordStreamOnce(track);
+    },
+    [currentTrackId, isPlaying, recordStreamOnce]
+  );
+
+  const handleTogglePlay = useCallback(() => {
+    if (isPlaying) {
+      setIsPlaying(false);
+      audioEngine.stop();
+    } else {
+      setIsPlaying(true);
+      audioEngine.start(currentTrack);
+      recordStreamOnce(currentTrack);
+    }
+  }, [isPlaying, currentTrack, recordStreamOnce]);
+
+  const handlePrev = useCallback(() => {
+    const idx = tracks.findIndex((t) => t.id === currentTrackId);
+    const prev = tracks[(idx - 1 + tracks.length) % tracks.length];
+    setCurrentTrackId(prev.id);
+    setProgressSec(0);
+    if (isPlaying) {
+      audioEngine.start(prev);
+      recordStreamOnce(prev);
+    }
+  }, [tracks, currentTrackId, isPlaying, recordStreamOnce]);
+
+  const handleNext = useCallback(() => {
+    const idx = tracks.findIndex((t) => t.id === currentTrackId);
+    const next = tracks[(idx + 1) % tracks.length];
+    setCurrentTrackId(next.id);
+    setProgressSec(0);
+    if (isPlaying) {
+      audioEngine.start(next);
+      recordStreamOnce(next);
+    }
+  }, [tracks, currentTrackId, isPlaying, recordStreamOnce]);
+
+  const handlePurchaseSettled = useCallback(
+    (purchase: PurchaseRecord) => {
+      setPurchasedList((prev) => {
+        const next = new Set(prev);
+        purchase.trackIds.forEach((id) => next.add(id));
+        return Array.from(next);
+      });
+      setPurchases((prev) => [purchase, ...prev.filter((p) => p.id !== purchase.id)]);
+      // Refresh authoritative server state (wallet balances, track buys, artist stats)
+      void refreshBootstrap();
+    },
+    [refreshBootstrap]
+  );
+
+  const handleRefreshStudio = useCallback(async () => {
+    try {
+      const overview = await api.getStudioOverview();
+      setUser(overview.user);
+      setPayouts(overview.payouts);
+      setFapshiStatus(overview.fapshi);
+    } catch {
+      // ignore if unauthenticated
+    }
+  }, []);
+
+  const handleLogout = useCallback(async () => {
+    await api.logout().catch(() => {});
+    setUser(null);
+    setPayouts([]);
+    setView('discover');
+    void refreshBootstrap();
+  }, [refreshBootstrap]);
+
+  const openEpCheckout = (option: 'ep' | 'single' = 'ep') => {
+    setCheckoutOption(option);
+    setView('checkout');
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  };
+
+  const openStudio = (tab: StudioTab = 'overview', uploadKind: CatalogItemKind = 'song') => {
+    setStudioInitialTab(tab);
+    setStudioUploadKind(uploadKind);
+    setView('studio');
+    setMobileMenuOpen(false);
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  };
+
+  const navigate = (nextView: AppView) => {
+    setView(nextView);
+    setMobileMenuOpen(false);
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  };
+
+  if (view === 'checkout') {
+    return (
+      <CheckoutView
+        ep={featuredEp}
+        tracks={tracks}
+        user={user}
+        fapshiStatus={fapshiStatus}
+        initialOption={checkoutOption}
+        currentTrackId={currentTrackId}
+        isPlaying={isPlaying}
+        onPlayTrack={handlePlayTrack}
+        onBack={() => navigate('discover')}
+        onPurchaseSettled={handlePurchaseSettled}
+        onGoToLibrary={() => navigate('library')}
+      />
+    );
+  }
+
+  if (view === 'studio') {
+    return (
+      <>
+        <ArtistStudioView
+          user={user}
+          tracks={tracks}
+          payouts={payouts}
+          fapshiStatus={fapshiStatus}
+          currentTrackId={currentTrackId}
+          isPlaying={isPlaying}
+          initialTab={studioInitialTab}
+          initialUploadKind={studioUploadKind}
+          onPlayTrack={handlePlayTrack}
+          onOpenAuth={() => setAuthModalOpen(true)}
+          onLogout={() => void handleLogout()}
+          onUserUpdated={(updated) => setUser(updated)}
+          onTrackUploaded={(newTrack) => setTracks((prev) => [newTrack, ...prev])}
+          onTrackPriceUpdated={(updated) =>
+            setTracks((prev) => prev.map((tr) => (tr.id === updated.id ? updated : tr)))
+          }
+          onPayoutCompleted={(payout, nextBalance) => {
+            setPayouts((prev) => [payout, ...prev]);
+            setUser((prev) => (prev ? { ...prev, walletBalance: nextBalance } : prev));
+          }}
+          onRefreshStudio={handleRefreshStudio}
+          onBackToDiscover={() => navigate('discover')}
+        />
+        <AuthModal
+          open={authModalOpen}
+          onClose={() => setAuthModalOpen(false)}
+          onAuthenticated={(u) => {
+            setUser(u);
+            void refreshBootstrap();
+          }}
+        />
+      </>
+    );
+  }
+
+  const navItems: { id: AppView; label: string; icon: typeof Compass; count?: number }[] = [
+    { id: 'discover', label: t('navDiscover'), icon: Compass },
+    { id: 'beats', label: t('navBeats'), icon: Sliders, count: beats.length },
+    { id: 'charts', label: t('navCharts'), icon: TrendingUp },
+    {
+      id: 'library',
+      label: t('navLibrary'),
+      icon: Library,
+      count: purchasedList.length > 0 ? purchasedList.length : undefined,
+    },
+    { id: 'artists', label: t('navArtists'), icon: Mic },
+  ];
+
+  const renderSidebarContent = (isDrawer = false) => (
+    <div className="flex flex-col justify-between gap-6 h-full">
+      <div className="flex flex-col gap-7">
+        {/* Brand Mark */}
+        <div className="flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => navigate('discover')}
+            className="flex items-center gap-2.5 text-left"
+          >
+            <div className="w-9 h-9 rounded-md bg-studio-red text-white flex items-center justify-center shrink-0">
+              <AudioWaveform className="w-5 h-5" />
+            </div>
+            <div>
+              <span className="font-headline text-title-lg text-white tracking-tight block leading-tight">
+                Lungobay
+              </span>
+              <span className="font-label text-label-sm text-studio-muted block">
+                {t('brandSub')}
+              </span>
+            </div>
+          </button>
+
+          {isDrawer && (
+            <button
+              type="button"
+              aria-label="Close navigation menu"
+              onClick={() => setMobileMenuOpen(false)}
+              className="w-8 h-8 rounded-md hover:bg-studio-elevated flex items-center justify-center text-studio-muted hover:text-white"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          )}
+        </div>
+
+        {/* Primary Nav */}
+        <nav aria-label="Main navigation" className="flex flex-col gap-1">
+          {navItems.map(({ id, label, icon: Icon, count }) => {
+            const active = view === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => navigate(id)}
+                className={`flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-md font-label text-label-lg transition-colors duration-150 whitespace-nowrap ${
+                  active
+                    ? 'bg-studio-red text-white'
+                    : 'text-studio-muted hover:bg-studio-elevated hover:text-white'
+                }`}
+              >
+                <span className="flex items-center gap-3 min-w-0">
+                  <Icon className="w-[18px] h-[18px] shrink-0" />
+                  <span className="truncate">{label}</span>
+                </span>
+                {count !== undefined && (
+                  <span
+                    className={`font-mono text-mono-sm tabular-nums ${
+                      active ? 'text-white' : 'text-studio-muted'
+                    }`}
+                  >
+                    {count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+      </div>
+
+      <div className="flex flex-col gap-3">
+        {/* Account Status / Sign In Button */}
+        {user ? (
+          <div className="rounded-md bg-studio-elevated border border-studio-border px-3 py-2.5 flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <p className="font-label text-label-sm text-white truncate">{user.name}</p>
+              <p className="font-mono text-[11px] text-studio-muted truncate">
+                {formatXAF(user.walletBalance)}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleLogout()}
+              className="font-label text-[11px] text-studio-muted hover:text-studio-red shrink-0"
+            >
+              {lang === 'fr' ? 'Sortir' : 'Sign out'}
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => {
+              setMobileMenuOpen(false);
+              setAuthModalOpen(true);
+            }}
+            className="w-full rounded-md bg-studio-elevated border border-studio-border px-3.5 py-2.5 flex items-center justify-center gap-2 font-label text-label-sm text-white hover:border-studio-red transition-colors"
+          >
+            <UserIcon className="w-4 h-4 text-studio-red" />
+            <span>{lang === 'fr' ? 'Connexion / Inscription' : 'Sign In / Sign Up'}</span>
+          </button>
+        )}
+
+        <div className="flex items-center justify-between px-1">
+          <span className="font-label text-label-sm text-studio-muted">Language / Langue</span>
+          <LanguageToggle variant="dark" />
+        </div>
+
+        {/* Creator & Producer Studio Switch Card */}
+        <button
+          type="button"
+          onClick={() => openStudio('overview', 'song')}
+          className="w-full text-left rounded-lg bg-studio-charcoal border border-studio-border p-4 flex flex-col gap-1.5 hover:border-studio-red transition-colors duration-150"
+        >
+          <div className="flex items-center justify-between w-full">
+            <span className="font-label text-label-sm text-studio-red">{t('creatorMode')}</span>
+            <ArrowRight className="w-4 h-4 text-white" />
+          </div>
+          <p className="font-title text-title-md text-white">{t('studioCardTitle')}</p>
+          <p className="font-body text-body-md text-studio-muted">{t('studioCardDesc')}</p>
+        </button>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="min-h-screen bg-light-surface text-light-on-surface flex flex-col">
+      {globalNotice && (
+        <div className="bg-studio-black text-white px-4 py-2.5 text-center border-b border-studio-border flex items-center justify-center gap-2 font-label text-label-sm">
+          <CheckCircle2 className="w-4 h-4 text-studio-red shrink-0" />
+          <span>{globalNotice}</span>
+        </div>
+      )}
+
+      <div className="flex-1 grid grid-cols-1 lg:grid-cols-[248px_1fr_316px]">
+        {/* Left Navigation Rail — Obsidian Black */}
+        <aside className="hidden lg:flex flex-col sticky top-0 h-screen bg-studio-black text-white border-r border-studio-border p-5 pb-24 overflow-y-auto">
+          {renderSidebarContent(false)}
+        </aside>
+
+        {/* Mobile Navigation Drawer */}
+        {mobileMenuOpen && (
+          <div
+            className="fixed inset-0 z-50 lg:hidden bg-black/60 flex"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setMobileMenuOpen(false);
+            }}
+          >
+            <aside className="w-[276px] max-w-[85vw] h-full bg-studio-black text-white border-r border-studio-border p-5 overflow-y-auto shadow-2xl">
+              {renderSidebarContent(true)}
+            </aside>
+          </div>
+        )}
+
+        {/* Center Main Content */}
+        {!bootstrapped && tracks.length === 0 ? (
+          <main className="p-8 flex items-center justify-center">
+            <Loader2 className="w-6 h-6 animate-spin text-studio-red" />
+          </main>
+        ) : (
+          <>
+            {view === 'discover' && (
+              <DiscoverView
+                tracks={tracks}
+                featuredEp={featuredEp}
+                selectedGenre={selectedGenre}
+                searchQuery={searchQuery}
+                showAllReleases={showAllReleases}
+                currentTrackId={currentTrackId}
+                isPlaying={isPlaying}
+                purchasedTrackIds={purchasedTrackIds}
+                onSearchChange={setSearchQuery}
+                onSelectGenre={(g) => setSelectedGenre(g)}
+                onToggleShowAll={() => setShowAllReleases((s) => !s)}
+                onPlayTrack={handlePlayTrack}
+                onBuyTrack={(track) => setBuyModalTrack(track)}
+                onOpenEpCheckout={openEpCheckout}
+                onOpenBeatsStore={() => navigate('beats')}
+                onOpenMobileMenu={() => setMobileMenuOpen(true)}
+                onOpenStudio={() => openStudio('overview', 'song')}
+                onShowMoMoInfo={() => setMomoInfoOpen(true)}
+              />
+            )}
+
+            {view === 'beats' && (
+              <BeatsStoreView
+                beats={beats}
+                currentTrackId={currentTrackId}
+                isPlaying={isPlaying}
+                purchasedTrackIds={purchasedTrackIds}
+                onPlayTrack={handlePlayTrack}
+                onLicenseBeat={(beat) => setBuyModalTrack(beat)}
+                onOpenStudioUpload={() => openStudio('upload', 'beat')}
+                onOpenMobileMenu={() => setMobileMenuOpen(true)}
+              />
+            )}
+
+            {view === 'charts' && (
+              <ChartsView
+                tracks={tracks}
+                currentTrackId={currentTrackId}
+                isPlaying={isPlaying}
+                purchasedTrackIds={purchasedTrackIds}
+                onPlayTrack={handlePlayTrack}
+                onBuyTrack={(track) => setBuyModalTrack(track)}
+                onOpenMobileMenu={() => setMobileMenuOpen(true)}
+              />
+            )}
+
+            {view === 'library' && (
+              <LibraryView
+                tracks={tracks}
+                purchasedTrackIds={purchasedTrackIds}
+                purchases={purchases}
+                currentTrackId={currentTrackId}
+                isPlaying={isPlaying}
+                onPlayTrack={handlePlayTrack}
+                onDownloadTrack={downloadTrackWav}
+                onGoToDiscover={() => navigate('discover')}
+                onGoToBeats={() => navigate('beats')}
+                onOpenEpCheckout={() => openEpCheckout('ep')}
+                onOpenMobileMenu={() => setMobileMenuOpen(true)}
+              />
+            )}
+
+            {view === 'artists' && (
+              <ArtistsView
+                artists={artists}
+                tracks={tracks}
+                onPlayTrack={handlePlayTrack}
+                onOpenEpCheckout={() => openEpCheckout('ep')}
+                onOpenBeatsStore={() => navigate('beats')}
+                onOpenStudio={() => openStudio('overview', 'beat')}
+                onOpenMobileMenu={() => setMobileMenuOpen(true)}
+              />
+            )}
+          </>
+        )}
+
+        {/* Right Sidebar: Live Cameroon Top 5 Chart */}
+        <TopChartSidebar
+          chartTracks={chartTracks}
+          currentTrackId={currentTrackId}
+          isPlaying={isPlaying}
+          purchasedTrackIds={purchasedTrackIds}
+          onPlayTrack={handlePlayTrack}
+          onBuyTrack={(track) => setBuyModalTrack(track)}
+        />
+      </div>
+
+      {/* Sticky Bottom Audio Player Dock */}
+      <PlayerDock
+        track={currentTrack}
+        isPlaying={isPlaying}
+        progressSec={progressSec}
+        isMuted={isMuted}
+        isOwned={purchasedTrackIds.has(currentTrack.id)}
+        onTogglePlay={handleTogglePlay}
+        onPrev={handlePrev}
+        onNext={handleNext}
+        onSeek={(sec) => {
+          setProgressSec(sec);
+          audioEngine.seek(sec);
+        }}
+        onToggleMute={() => setIsMuted((m) => !m)}
+        onBuy={(track) => setBuyModalTrack(track)}
+        onDownload={downloadTrackWav}
+      />
+
+      {/* Real Fapshi MoMo Purchase & Beat Licensing Modal */}
+      <BuyModal
+        track={buyModalTrack}
+        user={user}
+        fapshiStatus={fapshiStatus}
+        onClose={() => setBuyModalTrack(null)}
+        onPurchaseSettled={handlePurchaseSettled}
+        onOpenFullCheckout={(track) => {
+          setCheckoutOption(track.epId ? 'ep' : 'single');
+          navigate('checkout');
+        }}
+      />
+
+      {/* Auth Modal */}
+      <AuthModal
+        open={authModalOpen}
+        onClose={() => setAuthModalOpen(false)}
+        onAuthenticated={(u) => {
+          setUser(u);
+          void refreshBootstrap();
+        }}
+      />
+
+      {/* Fapshi MoMo Gateway Status & Info Dialog */}
+      {momoInfoOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setMomoInfoOpen(false);
+          }}
+        >
+          <div className="w-full max-w-md rounded-lg bg-white border border-light-outline-variant p-6 flex flex-col gap-4 shadow-2xl">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-studio-red">
+                <BadgeCheck className="w-5 h-5" />
+                <h3 className="font-headline text-title-lg text-light-on-surface">
+                  Fapshi MoMo Gateway
+                </h3>
+              </div>
+              <button
+                type="button"
+                aria-label={t('close')}
+                onClick={() => setMomoInfoOpen(false)}
+                className="w-8 h-8 rounded-md hover:bg-light-surface-container-low flex items-center justify-center"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <p className="font-body text-body-md text-light-on-surface-variant">
+              {t('momoInfoDesc')}
+            </p>
+            <div className="grid grid-cols-3 gap-2">
+              <div className="rounded-md bg-light-surface-container-low border border-light-outline-variant px-2.5 py-2 text-center font-label text-label-sm text-light-on-surface">
+                MTN MoMo
+              </div>
+              <div className="rounded-md bg-light-surface-container-low border border-light-outline-variant px-2.5 py-2 text-center font-label text-label-sm text-light-on-surface">
+                Orange Money
+              </div>
+              <div className="rounded-md bg-studio-black px-2.5 py-2 text-center font-label text-label-sm text-white">
+                Fapshi Web
+              </div>
+            </div>
+            {fapshiStatus && (
+              <div className="rounded-md bg-light-surface-container-low border border-light-outline-variant p-3.5 flex flex-col gap-1.5 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5 font-label text-light-on-surface-variant">
+                    <Radio className="w-3.5 h-3.5 text-studio-red" />
+                    Environment
+                  </span>
+                  <span className="font-mono font-semibold uppercase text-light-on-surface">
+                    {fapshiStatus.env} ({fapshiStatus.baseUrl.replace('https://', '')})
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="font-label text-light-on-surface-variant">Collections API</span>
+                  <span className="font-mono text-light-on-surface">
+                    {fapshiStatus.collectionConfigured ? 'Connected' : 'Configure .env'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="font-label text-light-on-surface-variant">Payouts API</span>
+                  <span className="font-mono text-light-on-surface">
+                    {fapshiStatus.payoutConfigured ? 'Connected' : 'Configure .env'}
+                  </span>
+                </div>
+              </div>
+            )}
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setMomoInfoOpen(false);
+                  openStudio('payouts', 'beat');
+                }}
+                className="flex-1 rounded-md bg-studio-red text-white px-4 py-2.5 font-label text-label-sm hover:bg-studio-red-hover transition-colors"
+              >
+                {t('openCreatorStudio')}
+              </button>
+              <button
+                type="button"
+                onClick={() => setMomoInfoOpen(false)}
+                className="rounded-md border border-light-outline-variant px-4 py-2.5 font-label text-label-sm text-light-on-surface hover:bg-light-surface-container-low transition-colors"
+              >
+                {t('close')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
