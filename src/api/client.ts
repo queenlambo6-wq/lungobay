@@ -284,6 +284,7 @@ export const api = {
     exclusivePrice?: number;
     audioFile?: File | null;
     coverFile?: File | null;
+    aiCoverBlobId?: string | null;
     rightsHolderName: string;
     proofType: OwnershipProofType;
     isrcCode?: string;
@@ -308,6 +309,7 @@ export const api = {
       fd.append('exclusivePrice', String(payload.exclusivePrice));
     if (payload.audioFile) fd.append('audio', payload.audioFile);
     if (payload.coverFile) fd.append('cover', payload.coverFile);
+    if (payload.aiCoverBlobId) fd.append('aiCoverBlobId', payload.aiCoverBlobId);
     if (payload.proofFile) fd.append('proof', payload.proofFile);
 
     return apiRequest<{ track: Track }>('/api/studio/tracks', {
@@ -315,6 +317,39 @@ export const api = {
       body: fd,
     });
   },
+
+  generateAiCover: (payload: {
+    title: string;
+    artist?: string;
+    genre?: string;
+    city?: string;
+    style?: string;
+    prompt?: string;
+    mode?: 'auto' | 'instant';
+    includeText?: boolean;
+    explicitBadge?: boolean;
+  }) =>
+    apiRequest<{
+      blobId: string;
+      coverUrl: string;
+      provider: string;
+      style: string;
+      promptUsed: string;
+      mimeType: string;
+      free: boolean;
+    }>('/api/studio/ai-cover', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  applyAiCoverToTrack: (trackId: string, aiCoverBlobId: string) =>
+    apiRequest<{ track: Track; message: string }>(
+      `/api/studio/tracks/${encodeURIComponent(trackId)}/cover`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ aiCoverBlobId }),
+      }
+    ),
 
   submitOwnershipProof: (
     trackId: string,

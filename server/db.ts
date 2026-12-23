@@ -13,6 +13,7 @@ import {
   INITIAL_WALLET_BALANCE,
 } from '../src/data/catalog';
 import { DEFAULT_FEE_CONFIG } from './fees';
+import { buildStudioCoverSvg } from './aiCover';
 import type {
   ArtistProfile,
   BeatLicensePrices,
@@ -479,37 +480,178 @@ function seedInitialData(): void {
     );
   }
 
-  // 6. Initial Payouts (if empty)
-  const existingPayouts = db.prepare('SELECT COUNT(*) as count FROM payouts').get() as {
-    count: number;
-  };
-  if (existingPayouts.count === 0) {
-    const insertPayout = db.prepare(`
-      INSERT INTO payouts (
-        id, external_id, fapshi_trans_id, artist_id, network, phone, masked_number,
-        amount, fapshi_fee, momo_fee, platform_fee, net_amount, status, message, created_at, settled_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
+  // Backfill ownership metadata on any pre-existing seeded tracks (e.g. Kezzy West & Chaze Black Hero)
+  const backfillOwnership = db.prepare(`
+    UPDATE tracks
+    SET isrc_code = COALESCE(isrc_code, ?),
+        rights_holder_name = COALESCE(rights_holder_name, ?),
+        proof_type = COALESCE(proof_type, ?),
+        verified_at = COALESCE(verified_at, datetime('now'))
+    WHERE id = ?
+  `);
+  for (const tr of INITIAL_TRACKS) {
+    backfillOwnership.run(
+      tr.isrcCode ?? `CM-LB1-26-${tr.id.replace(/[^a-z0-9]/gi, '').slice(0, 6).toUpperCase()}`,
+      tr.rightsHolderName ?? tr.artist,
+      tr.proofType ?? 'sonacam_cert',
+      tr.id
+    );
+  }
 
-    for (const p of INITIAL_PAYOUTS) {
-      insertPayout.run(
-        p.id,
-        `seed-${p.id}`,
-        `FAP-SEED-${p.id.toUpperCase()}`,
-        'locko',
-        p.network,
-        p.network === 'mtn' ? '670000000' : '690000000',
-        p.maskedNumber,
-        p.amount,
-        p.fapshiFee,
-        p.momoFee,
-        p.platformFee,
-        p.netAmount,
-        'SUCCESSFUL',
-        'Lungobay artist royalty settlement',
-        new Date(Date.now() - 86400_000 * 3).toISOString(),
-        new Date(Date.now() - 86400_000 * 3).toISOString()
-      );
+  // Ensure Kezzy West & Chaze Black Hero accounts have complete SQLite-backed covers, avatars, and payout history
+  ensureFeaturedCreatorMedia('kezzy-west', 'Kezzy Westbeatz', 'afro_luxury', 'Buea');
+  ensureFeaturedCreatorMedia('chaze-black-hero', 'Chaze Black Hero', 'bamenda_trap', 'Bamenda');
+
+  // 6. Initial Payouts (Locko + Kezzy West + Chaze Black Hero)
+  const insertSeedPayout = db.prepare(`
+    INSERT OR IGNORE INTO payouts (
+      id, external_id, fapshi_trans_id, artist_id, network, phone, masked_number,
+      amount, fapshi_fee, momo_fee, platform_fee, net_amount, status, message, created_at, settled_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  for (const p of INITIAL_PAYOUTS) {
+    insertSeedPayout.run(
+      p.id,
+      `seed-${p.id}`,
+      `FAP-SEED-${p.id.toUpperCase()}`,
+      'locko',
+      p.network,
+      p.network === 'mtn' ? '670000000' : '690000000',
+      p.maskedNumber,
+      p.amount,
+      p.fapshiFee,
+      p.momoFee,
+      p.platformFee,
+      p.netAmount,
+      'SUCCESSFUL',
+      'Lungobay artist royalty settlement',
+      new Date(Date.now() - 86400_000 * 3).toISOString(),
+      new Date(Date.now() - 86400_000 * 3).toISOString()
+    );
+  }
+
+  const creatorSeedPayouts = [
+    {
+      id: 'pay_seed_kezzy_1',
+      artistId: 'kezzy-west',
+      network: 'mtn',
+      phone: '670000000',
+      masked: '670 *** 000',
+      amount: 120000,
+      daysAgo: 4,
+      msg: 'Kezzy Westbeatz beat licensing & song royalties',
+    },
+    {
+      id: 'pay_seed_kezzy_2',
+      artistId: 'kezzy-west',
+      network: 'mtn',
+      phone: '670000000',
+      masked: '670 *** 000',
+      amount: 75000,
+      daysAgo: 11,
+      msg: 'Kezzy Westbeatz weekly Fapshi MoMo payout',
+    },
+    {
+      id: 'pay_seed_chaze_1',
+      artistId: 'chaze-black-hero',
+      network: 'mtn',
+      phone: '670000000',
+      masked: '670 *** 000',
+      amount: 65000,
+      daysAgo: 5,
+      msg: 'Chaze Black Hero direct song sales settlement',
+    },
+  ];
+  for (const cp of creatorSeedPayouts) {
+    const momoFee = Math.round(cp.amount * 0.015);
+    const ts = new Date(Date.now() - 86400_000 * cp.daysAgo).toISOString();
+    insertSeedPayout.run(
+      cp.id,
+      `seed-${cp.id}`,
+      `FAP-${cp.id.toUpperCase()}`,
+      cp.artistId,
+      cp.network,
+      cp.phone,
+      cp.masked,
+      cp.amount,
+      0,
+      momoFee,
+      0,
+      cp.amount - momoFee,
+      'SUCCESSFUL',
+      cp.msg,
+      ts,
+      ts
+    );
+  }
+}
+
+function ensureFeaturedCreatorMedia(
+  artistId: string,
+  artistDisplay: string,
+  style: 'afro_luxury' | 'bamenda_trap',
+  city: string
+): void {
+  const tracksNeedingCover = db
+    .prepare(
+      `SELECT id, title, artist, genre_label, city, cover, cover_blob_id
+       FROM tracks
+       WHERE artist_id = ? AND (cover_blob_id IS NULL OR cover IS NULL OR cover LIKE '/src/%')`
+    )
+    .all(artistId) as unknown as Array<{
+    id: string;
+    title: string;
+    artist: string;
+    genre_label: string;
+    city: string;
+    cover: string | null;
+    cover_blob_id: string | null;
+  }>;
+
+  let firstCoverUrl: string | null = null;
+  for (let i = 0; i < tracksNeedingCover.length; i++) {
+    const tr = tracksNeedingCover[i];
+    const seed =
+      tr.id.split('').reduce((acc, ch) => acc * 31 + ch.charCodeAt(0), 17) + (i + 1) * 997;
+    const svgBuf = buildStudioCoverSvg(
+      {
+        title: tr.title,
+        artist: tr.artist || artistDisplay,
+        genre: tr.genre_label,
+        city: tr.city || city,
+        style,
+        includeText: true,
+      },
+      style,
+      Math.abs(seed)
+    );
+    const saved = saveMediaBlob({
+      kind: 'cover',
+      filename: `${tr.id}-studio-cover.svg`,
+      mimeType: 'image/svg+xml',
+      buffer: svgBuf,
+    });
+    const url = `/api/media/${saved.id}`;
+    if (!firstCoverUrl) firstCoverUrl = url;
+    db.prepare('UPDATE tracks SET cover_blob_id = ?, cover = ? WHERE id = ?').run(
+      saved.id,
+      url,
+      tr.id
+    );
+  }
+
+  // Also ensure the artist's profile avatar points to a real SQLite /api/media/ blob (not a dev /src/ path)
+  const userRow = db
+    .prepare('SELECT avatar FROM users WHERE id = ?')
+    .get(artistId) as { avatar: string | null } | undefined;
+  if (userRow && (!userRow.avatar || userRow.avatar.startsWith('/src/'))) {
+    const existingTrackCover = db
+      .prepare("SELECT cover FROM tracks WHERE artist_id = ? AND cover LIKE '/api/media/%' LIMIT 1")
+      .get(artistId) as { cover: string } | undefined;
+    const avatarUrl = existingTrackCover?.cover || firstCoverUrl;
+    if (avatarUrl) {
+      db.prepare('UPDATE users SET avatar = ? WHERE id = ?').run(avatarUrl, artistId);
     }
   }
 }

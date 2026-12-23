@@ -12,12 +12,13 @@ import {
   ShieldCheck,
   Clock,
 } from 'lucide-react';
-import { Genre, ReleaseEP, Track } from '../types';
+import { AuthUser, Genre, ReleaseEP, Track } from '../types';
 import { ASSETS, GENRE_FILTERS, formatXAF } from '../data/catalog';
 import { CoverArt } from './CoverArt';
 import { LanguageToggle, useI18n } from '../i18n';
 
 interface DiscoverViewProps {
+  user: AuthUser | null;
   tracks: Track[];
   featuredEp: ReleaseEP;
   selectedGenre: 'all' | Genre;
@@ -44,6 +45,7 @@ interface DiscoverViewProps {
 }
 
 export function DiscoverView({
+  user,
   tracks,
   featuredEp,
   selectedGenre,
@@ -156,13 +158,14 @@ export function DiscoverView({
           <button
             type="button"
             onClick={onOpenStudio}
-            aria-label={t('studioCardTitle')}
+            aria-label={user ? `${user.name} Studio` : t('studioCardTitle')}
+            title={user ? `${user.name} (${user.accountTier.toUpperCase()})` : t('studioCardTitle')}
             className="rounded-full focus-visible:ring-2 focus-visible:ring-studio-red shrink-0"
           >
             <CoverArt
-              src={ASSETS.artistAvatar}
-              alt="Locko studio profile avatar"
-              fallbackLabel="LK"
+              src={user?.avatar || ASSETS.artistAvatar}
+              alt={user ? `${user.name} profile avatar` : 'Studio profile avatar'}
+              fallbackLabel={user?.initials || 'LB'}
               className="w-10 h-10 rounded-full object-cover border border-light-outline-variant hover:border-studio-red transition-colors"
             />
           </button>

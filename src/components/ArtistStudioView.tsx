@@ -24,7 +24,9 @@ import {
   AlertTriangle,
   FileCheck2,
   Fingerprint,
+  Sparkles,
 } from 'lucide-react';
+import { AiCoverStudioModal } from './AiCoverStudioModal';
 import {
   AuthUser,
   BeatLicensePrices,
@@ -151,6 +153,9 @@ export function ArtistStudioView({
   const [uploadExclusivePrice, setUploadExclusivePrice] = useState('120000');
   const [audioFile, setAudioFile] = useState<File | null>(null);
   const [coverFile, setCoverFile] = useState<File | null>(null);
+  const [aiCover, setAiCover] = useState<{ blobId: string; coverUrl: string; provider: string } | null>(null);
+  const [aiCoverModalOpen, setAiCoverModalOpen] = useState(false);
+  const [aiCoverTargetTrack, setAiCoverTargetTrack] = useState<Track | null>(null);
   const [rightsHolderName, setRightsHolderName] = useState(user?.name || '');
   const [proofType, setProofType] = useState<OwnershipProofType>('sonacam_cert');
   const [isrcCode, setIsrcCode] = useState('');
@@ -410,6 +415,7 @@ export function ArtistStudioView({
         attestation: true,
         audioFile,
         coverFile,
+        aiCoverBlobId: !coverFile && aiCover ? aiCover.blobId : null,
         proofFile,
       });
 
@@ -417,6 +423,7 @@ export function ArtistStudioView({
       setUploadTitle('');
       setAudioFile(null);
       setCoverFile(null);
+      setAiCover(null);
       setIsrcCode('');
       setProofFile(null);
       setOwnershipAttestation(false);
@@ -842,6 +849,17 @@ export function ArtistStudioView({
                       </label>
                       <button
                         type="button"
+                        title="Generate Free AI Cover Art for this release"
+                        onClick={() => {
+                          setAiCoverTargetTrack(track);
+                          setAiCoverModalOpen(true);
+                        }}
+                        className="p-1.5 rounded border border-light-outline-variant text-light-on-surface-variant hover:text-studio-red hover:border-studio-red"
+                      >
+                        <Sparkles className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
                         title="Submit or update Ownership Authenticity proof"
                         onClick={() => {
                           if (proofTrackId === track.id) {
@@ -1078,27 +1096,75 @@ export function ArtistStudioView({
                   />
                 </label>
 
-                <label className="rounded-md border border-dashed border-light-outline-variant bg-light-surface-container-low p-3.5 flex items-center gap-3 cursor-pointer hover:border-studio-black transition-colors">
-                  <ImageIcon className="w-5 h-5 text-studio-red shrink-0" />
-                  <div className="min-w-0 flex-1">
-                    <p className="font-label text-label-sm text-light-on-surface truncate">
-                      {coverFile
-                        ? coverFile.name
-                        : lang === 'fr'
-                          ? 'Pochette (JPG / PNG)'
-                          : 'Cover Art (JPG / PNG)'}
-                    </p>
-                    <p className="font-body text-[11px] text-light-on-surface-variant">
-                      {coverFile ? `${Math.round(coverFile.size / 1024)} KB` : 'Square 1000×1000 recommended'}
-                    </p>
+                <div className="rounded-md border border-dashed border-light-outline-variant bg-light-surface-container-low p-3.5 flex flex-col gap-2.5">
+                  <div className="flex items-center gap-3">
+                    {aiCover && !coverFile ? (
+                      <img
+                        src={aiCover.coverUrl}
+                        alt="AI Cover preview"
+                        className="w-11 h-11 rounded object-cover border border-light-outline-variant shrink-0"
+                      />
+                    ) : (
+                      <ImageIcon className="w-5 h-5 text-studio-red shrink-0" />
+                    )}
+                    <label className="min-w-0 flex-1 cursor-pointer">
+                      <p className="font-label text-label-sm text-light-on-surface truncate">
+                        {coverFile
+                          ? coverFile.name
+                          : aiCover
+                            ? 'AI Cover Art Selected (Free)'
+                            : lang === 'fr'
+                              ? 'Pochette — Optionnel (JPG / PNG)'
+                              : 'Cover Art — Optional (JPG / PNG)'}
+                      </p>
+                      <p className="font-body text-[11px] text-light-on-surface-variant">
+                        {coverFile
+                          ? `${Math.round(coverFile.size / 1024)} KB · Custom upload`
+                          : aiCover
+                            ? `1000×1000 · ${aiCover.provider}`
+                            : 'Upload your own OR create free with AI'}
+                      </p>
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0] || null;
+                          setCoverFile(f);
+                          if (f) setAiCover(null);
+                        }}
+                      />
+                    </label>
+                    {(coverFile || aiCover) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCoverFile(null);
+                          setAiCover(null);
+                        }}
+                        className="text-xs font-label text-light-on-surface-variant hover:text-studio-red shrink-0"
+                      >
+                        Clear
+                      </button>
+                    )}
                   </div>
-                  <input
-                    type="file"
-                    accept="image/jpeg,image/png,image/webp"
-                    className="hidden"
-                    onChange={(e) => setCoverFile(e.target.files?.[0] || null)}
-                  />
-                </label>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAiCoverTargetTrack(null);
+                      setAiCoverModalOpen(true);
+                    }}
+                    className="w-full inline-flex items-center justify-center gap-1.5 rounded bg-studio-black text-white px-3 py-1.5 font-label text-xs hover:bg-studio-red transition-colors"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>
+                      {aiCover
+                        ? 'Customize / Regenerate Free AI Cover'
+                        : 'Create Free Cover Art with AI (Optional)'}
+                    </span>
+                  </button>
+                </div>
               </div>
 
               <div className="flex flex-col gap-1.5">
@@ -1678,6 +1744,34 @@ export function ArtistStudioView({
           })}
         </div>
       </nav>
+
+      {/* Free Optional AI Cover Art Studio Modal (DistroKid-style) */}
+      <AiCoverStudioModal
+        open={aiCoverModalOpen}
+        defaultTitle={aiCoverTargetTrack ? aiCoverTargetTrack.title : uploadTitle || 'New Release'}
+        defaultArtist={aiCoverTargetTrack ? aiCoverTargetTrack.artist : user.name}
+        defaultGenre={aiCoverTargetTrack ? aiCoverTargetTrack.genreLabel : uploadGenre}
+        defaultCity={aiCoverTargetTrack ? aiCoverTargetTrack.city : uploadCity || user.city}
+        onClose={() => {
+          setAiCoverModalOpen(false);
+          setAiCoverTargetTrack(null);
+        }}
+        onSelectCover={async (generated) => {
+          if (aiCoverTargetTrack) {
+            try {
+              const res = await api.applyAiCoverToTrack(aiCoverTargetTrack.id, generated.blobId);
+              onTrackPriceUpdated(res.track);
+              showNotice(`Applied free AI cover art to "${res.track.title}".`);
+            } catch (err) {
+              showNotice(err instanceof ApiError ? err.message : 'Could not update track cover.');
+            }
+          } else {
+            setCoverFile(null);
+            setAiCover(generated);
+            showNotice('Free AI Cover Art attached! Ready to publish.');
+          }
+        }}
+      />
 
       {/* Real Fapshi MoMo Payout Sheet */}
       {payoutModalOpen && (

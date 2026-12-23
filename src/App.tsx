@@ -826,6 +826,7 @@ export default function App() {
           <>
             {view === 'discover' && (
               <DiscoverView
+                user={user}
                 tracks={tracks}
                 featuredEp={featuredEp}
                 selectedGenre={selectedGenre}

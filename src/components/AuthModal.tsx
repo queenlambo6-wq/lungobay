@@ -281,26 +281,38 @@ export function AuthModal({
             <button
               type="button"
               disabled={busy}
-              onClick={() => void handleQuickDemoLogin('admin@lungobay.cm', 'admin2026')}
-              className="rounded-md bg-studio-red text-white px-3 py-2 font-label text-xs hover:bg-studio-red-hover transition-colors disabled:opacity-60"
-            >
-              Admin Panel
-            </button>
-            <button
-              type="button"
-              disabled={busy}
               onClick={() => void handleQuickDemoLogin('kezzywest@lungobay.cm', 'lungobay2026')}
-              className="rounded-md bg-studio-black text-white px-3 py-2 font-label text-xs hover:bg-studio-charcoal transition-colors disabled:opacity-60"
+              className="rounded-md bg-studio-black text-white px-3 py-2 text-left hover:bg-studio-charcoal transition-colors disabled:opacity-60 flex flex-col gap-0.5"
             >
-              Kezzy West Studio
+              <span className="font-label text-xs flex items-center justify-between gap-1">
+                <span>Kezzy West</span>
+                <span className="text-[10px] text-amber-300 font-mono">GOLD</span>
+              </span>
+              <span className="font-mono text-[10px] text-studio-muted truncate">
+                kezzywest@lungobay.cm
+              </span>
             </button>
             <button
               type="button"
               disabled={busy}
               onClick={() => void handleQuickDemoLogin('chazeblackhero@lungobay.cm', 'lungobay2026')}
-              className="rounded-md bg-studio-black text-white px-3 py-2 font-label text-xs hover:bg-studio-charcoal transition-colors disabled:opacity-60"
+              className="rounded-md bg-studio-black text-white px-3 py-2 text-left hover:bg-studio-charcoal transition-colors disabled:opacity-60 flex flex-col gap-0.5"
             >
-              Chaze Black Hero
+              <span className="font-label text-xs flex items-center justify-between gap-1">
+                <span>Chaze Black Hero</span>
+                <span className="text-[10px] text-studio-red font-mono">FEAT</span>
+              </span>
+              <span className="font-mono text-[10px] text-studio-muted truncate">
+                chazeblackhero@lungobay.cm
+              </span>
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleQuickDemoLogin('admin@lungobay.cm', 'admin2026')}
+              className="rounded-md bg-studio-red text-white px-3 py-2 font-label text-xs hover:bg-studio-red-hover transition-colors disabled:opacity-60"
+            >
+              Admin Panel
             </button>
             <button
               type="button"

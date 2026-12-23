@@ -37,6 +37,7 @@ import {
   updatePlatformFeeConfig,
   verifyPassword,
 } from './db';
+import { AI_COVER_STYLES, AiCoverStyleId, generateAiCoverArt } from './aiCover';
 import {
   createDirectPay,
   createHostedPay,
@@ -799,14 +800,16 @@ export function createApiApp() {
     }
   });
 
-  // Serve media blobs stored safely inside SQLite (covers & uploaded masters)
+  // Serve media blobs stored safely inside SQLite (covers, AI covers & uploaded masters)
   app.get('/api/media/:id', (req, res) => {
     const blob = getMediaBlob(req.params.id);
     if (!blob) {
       res.status(404).send('Media not found');
       return;
     }
-    streamBufferWithRange(req, res, Buffer.from(blob.data), blob.mime_type);
+    streamBufferWithRange(req, res, Buffer.from(blob.data), blob.mime_type, {
+      'Cache-Control': 'public, max-age=86400',
+    });
   });
 
   // =========================================================
@@ -1672,6 +1675,11 @@ export function createApiApp() {
           });
           coverBlobId = saved.id;
         }
+      } else if (typeof req.body.aiCoverBlobId === 'string' && req.body.aiCoverBlobId.trim()) {
+        const requestedBlob = getMediaBlob(req.body.aiCoverBlobId.trim());
+        if (requestedBlob && requestedBlob.kind === 'cover') {
+          coverBlobId = requestedBlob.id;
+        }
       }
 
       if (proofFile && fs.existsSync(proofFile.path)) {
@@ -1756,6 +1764,94 @@ export function createApiApp() {
       res.status(201).json({ track: mapTrackRow(created) });
     }
   );
+
+  // Free Optional AI Cover Art Generator (DistroKid-style, 0 XAF for all creators!)
+  app.post('/api/studio/ai-cover', async (req, res) => {
+    const authed = asAuthed(req);
+    if (!authed.currentUser) {
+      res.status(401).json({ error: 'Sign in to generate free AI cover art.' });
+      return;
+    }
+    try {
+      const user = authed.currentUser;
+      const title = String(req.body?.title || 'Untitled Release').trim().slice(0, 80);
+      const artist = String(req.body?.artist || user.name || 'Lungobay Artist').trim().slice(0, 60);
+      const genre = String(req.body?.genre || 'Afropop').trim().slice(0, 40);
+      const city = String(req.body?.city || user.city || 'Douala').trim().slice(0, 40);
+      const customPrompt = String(req.body?.prompt || '').trim().slice(0, 320);
+      const styleRaw = String(req.body?.style || 'afro_luxury');
+      const style: AiCoverStyleId =
+        styleRaw in AI_COVER_STYLES ? (styleRaw as AiCoverStyleId) : 'afro_luxury';
+      const mode = req.body?.mode === 'instant' ? 'instant' : 'auto';
+      const includeText = req.body?.includeText !== false;
+      const explicitBadge = Boolean(req.body?.explicitBadge);
+
+      const generated = await generateAiCoverArt({
+        title,
+        artist,
+        genre,
+        city,
+        style,
+        customPrompt,
+        mode,
+        includeText,
+        explicitBadge,
+      });
+
+      const saved = saveMediaBlob({
+        kind: 'cover',
+        filename: generated.filename,
+        mimeType: generated.mimeType,
+        buffer: generated.buffer,
+      });
+
+      res.status(201).json({
+        blobId: saved.id,
+        coverUrl: `/api/media/${saved.id}`,
+        provider: generated.provider,
+        style: generated.style,
+        promptUsed: generated.promptUsed,
+        mimeType: generated.mimeType,
+        free: true,
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'AI cover generation failed.',
+      });
+    }
+  });
+
+  // Apply an AI-generated (or uploaded) cover blob to an existing track in Studio Catalog
+  app.patch('/api/studio/tracks/:id/cover', (req, res) => {
+    const authed = asAuthed(req);
+    if (!authed.currentUser) {
+      res.status(401).json({ error: 'Sign in required.' });
+      return;
+    }
+    const track = queryOne<DbTrackRow>('SELECT * FROM tracks WHERE id = ?', req.params.id);
+    if (!track) {
+      res.status(404).json({ error: 'Track not found.' });
+      return;
+    }
+    if (track.artist_id !== authed.currentUser.id && authed.currentUser.is_admin !== 1) {
+      res.status(403).json({ error: 'You can only update cover art on your own releases.' });
+      return;
+    }
+    const blobId = String(req.body?.aiCoverBlobId || '').trim();
+    const blob = getMediaBlob(blobId);
+    if (!blob || blob.kind !== 'cover') {
+      res.status(400).json({ error: 'Valid AI cover art blob ID is required.' });
+      return;
+    }
+    const coverUrl = `/api/media/${blob.id}`;
+    db.prepare('UPDATE tracks SET cover_blob_id = ?, cover = ? WHERE id = ?').run(
+      blob.id,
+      coverUrl,
+      track.id
+    );
+    const updated = queryOne<DbTrackRow>('SELECT * FROM tracks WHERE id = ?', track.id)!;
+    res.json({ track: mapTrackRow(updated), message: 'Cover art updated and saved in SQLite.' });
+  });
 
   // Submit or resubmit Ownership Authenticity Proof for an existing release
   app.post(
