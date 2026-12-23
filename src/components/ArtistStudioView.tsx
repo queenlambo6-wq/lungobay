@@ -26,8 +26,12 @@ import {
   Fingerprint,
   Sparkles,
   Volume2,
+  Download,
+  TrendingUp,
+  Receipt,
 } from 'lucide-react';
 import { AiCoverStudioModal } from './AiCoverStudioModal';
+import { EditReleaseModal } from './EditReleaseModal';
 import { audioEngine } from '../utils/audioEngine';
 import {
   AuthUser,
@@ -39,6 +43,7 @@ import {
   OwnershipProofType,
   PayoutRecord,
   PlatformFeeConfig,
+  PurchaseRecord,
   StudioTab,
   Track,
   VoiceTagPosition,
@@ -46,7 +51,7 @@ import {
 import { formatXAF } from '../data/catalog';
 import { CoverArt } from './CoverArt';
 import { LanguageToggle, useI18n } from '../i18n';
-import { api, ApiError } from '../api/client';
+import { api, ApiError, StudioFinanceSummary } from '../api/client';
 import { isValidCameroonPhone } from '../utils/payment';
 import { TierBadge } from './TierBadge';
 
@@ -128,7 +133,8 @@ export function ArtistStudioView({
   const [walletNetInput, setWalletNetInput] = useState<MoMoNetwork>(user?.momoNetwork || 'mtn');
   const [savingWallet, setSavingWallet] = useState(false);
 
-  // Inline track editor & ownership proof resubmission
+  // Full Release Manager modal & ownership proof resubmission
+  const [managingTrack, setManagingTrack] = useState<Track | null>(null);
   const [editingTrackId, setEditingTrackId] = useState<string | null>(null);
   const [editTrackTitle, setEditTrackTitle] = useState('');
   const [editTrackCity, setEditTrackCity] = useState('');
@@ -139,8 +145,10 @@ export function ArtistStudioView({
   const [resubmitFile, setResubmitFile] = useState<File | null>(null);
   const [submittingProof, setSubmittingProof] = useState(false);
 
-  // Live Fapshi gateway balances
+  // Live Fapshi gateway balances & Creator Finance Ledger
   const [gwDetails, setGwDetails] = useState<FapshiGatewayStatus | null>(fapshiStatus);
+  const [recentSales, setRecentSales] = useState<PurchaseRecord[]>([]);
+  const [financeSummary, setFinanceSummary] = useState<StudioFinanceSummary | null>(null);
 
   // Upload state
   const [uploadKind, setUploadKind] = useState<CatalogItemKind>(initialUploadKind);
@@ -193,11 +201,53 @@ export function ArtistStudioView({
   useEffect(() => {
     if (!user) return;
     api
-      .getFapshiStatus(true)
-      .then((res) => setGwDetails(res))
+      .getStudioOverview()
+      .then((ov) => {
+        setGwDetails(ov.fapshi);
+        setRecentSales(ov.recentSales || []);
+        if (ov.financeSummary) setFinanceSummary(ov.financeSummary);
+      })
       .catch(() => {});
     void onRefreshStudio();
   }, [user?.id]);
+
+  const handleExportFinanceCsv = () => {
+    const rows: string[][] = [
+      ['Type', 'Date', 'Description', 'Gross (XAF)', 'Fees (XAF)', 'Net (XAF)', 'Status', 'Fapshi Ref'],
+      ...recentSales.map((s) => [
+        `SALE (${s.itemType.toUpperCase()})`,
+        s.purchasedAt,
+        s.title,
+        String(s.amount),
+        String((s.fapshiFee || 0) + (s.platformFee || 0)),
+        String(s.artistShare),
+        s.status || 'SUCCESSFUL',
+        s.fapshiTransId || s.id,
+      ]),
+      ...payouts.map((p) => [
+        `WITHDRAWAL (${p.network.toUpperCase()})`,
+        p.dateLabel,
+        `${p.maskedNumber}`,
+        String(p.amount),
+        String((p.fapshiFee || 0) + (p.momoFee || 0) + (p.platformFee || 0)),
+        String(p.netAmount),
+        p.status,
+        p.fapshiTransId || p.id,
+      ]),
+    ];
+    const csv = rows
+      .map((r) => r.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(','))
+      .join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `lungobay-finance-statement-${(user?.name || 'creator').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+  };
 
   const showNotice = (msg: string) => {
     setToast(msg);
@@ -853,6 +903,29 @@ export function ArtistStudioView({
                           }}
                         />
                       </label>
+                      <label
+                        title="Upload / replace Cover Art image (JPG/PNG/WEBP)"
+                        className="p-1.5 rounded border border-light-outline-variant text-light-on-surface-variant hover:text-studio-red hover:border-studio-red cursor-pointer"
+                      >
+                        <ImageIcon className="w-3.5 h-3.5" />
+                        <input
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp"
+                          className="hidden"
+                          onChange={async (e) => {
+                            const file = e.target.files?.[0];
+                            e.target.value = '';
+                            if (!file) return;
+                            try {
+                              const res = await api.uploadTrackCover(track.id, file);
+                              onTrackPriceUpdated(res.track);
+                              showNotice(`Updated cover art for "${track.title}"!`);
+                            } catch (err) {
+                              showNotice(err instanceof ApiError ? err.message : 'Cover upload failed.');
+                            }
+                          }}
+                        />
+                      </label>
                       <button
                         type="button"
                         title="Generate Free AI Cover Art for this release"
@@ -884,19 +957,12 @@ export function ArtistStudioView({
                       </button>
                       <button
                         type="button"
-                        title="Edit title & city"
-                        onClick={() => {
-                          if (editingTrackId === track.id) {
-                            setEditingTrackId(null);
-                          } else {
-                            setEditingTrackId(track.id);
-                            setEditTrackTitle(track.title);
-                            setEditTrackCity(track.city);
-                          }
-                        }}
-                        className="p-1.5 rounded border border-light-outline-variant text-light-on-surface-variant hover:text-studio-black hover:border-studio-black"
+                        title="Manage all release details, audio, cover art, pricing, BPM, ISRC & voice tag"
+                        onClick={() => setManagingTrack(track)}
+                        className="inline-flex items-center gap-1 px-2 py-1.5 rounded border border-studio-black bg-studio-black text-white font-label text-xs hover:bg-studio-red hover:border-studio-red transition-colors"
                       >
-                        <Pencil className="w-3.5 h-3.5" />
+                        <Pencil className="w-3 h-3" />
+                        <span className="hidden sm:inline">Manage</span>
                       </button>
                       <button
                         type="button"
@@ -1568,6 +1634,14 @@ export function ArtistStudioView({
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
+                  onClick={handleExportFinanceCsv}
+                  className="inline-flex items-center gap-1.5 rounded-md bg-studio-elevated border border-studio-border text-white px-3.5 py-3 font-label text-label-sm hover:border-studio-red transition-colors"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>Export CSV</span>
+                </button>
+                <button
+                  type="button"
                   onClick={() => setEditingWallet((v) => !v)}
                   className="rounded-md bg-studio-elevated border border-studio-border text-white px-4 py-3 font-label text-label-sm hover:bg-white hover:text-studio-black transition-colors"
                 >
@@ -1580,6 +1654,52 @@ export function ArtistStudioView({
                 >
                   {t('withdrawToMomo')}
                 </button>
+              </div>
+            </div>
+
+            {/* 4-Card Creator Finance Analytics Strip */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="rounded-lg bg-white border border-light-outline-variant p-3.5">
+                <span className="font-label text-[11px] text-light-on-surface-variant flex items-center gap-1">
+                  <TrendingUp className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>Total Net Earned</span>
+                </span>
+                <p className="font-headline text-title-lg text-light-on-surface tabular-nums mt-1">
+                  {formatXAF(financeSummary?.netEarnedXaf ?? directSalesRevenue)}
+                </p>
+              </div>
+              <div className="rounded-lg bg-white border border-light-outline-variant p-3.5">
+                <span className="font-label text-[11px] text-light-on-surface-variant">
+                  Withdrawn to MoMo
+                </span>
+                <p className="font-headline text-title-lg text-light-on-surface tabular-nums mt-1">
+                  {formatXAF(
+                    financeSummary?.withdrawnNetXaf ??
+                      payouts
+                        .filter((p) => p.status === 'Settled')
+                        .reduce((s, p) => s + p.netAmount, 0)
+                  )}
+                </p>
+              </div>
+              <div className="rounded-lg bg-white border border-light-outline-variant p-3.5">
+                <span className="font-label text-[11px] text-light-on-surface-variant">
+                  Fapshi &amp; Platform Fees
+                </span>
+                <p className="font-headline text-title-lg text-light-on-surface-variant tabular-nums mt-1">
+                  {formatXAF(
+                    (financeSummary?.fapshiFeesXaf ?? 0) +
+                      (financeSummary?.platformFeesXaf ?? 0) +
+                      (financeSummary?.withdrawalFeesXaf ?? 0)
+                  )}
+                </p>
+              </div>
+              <div className="rounded-lg bg-white border border-light-outline-variant p-3.5">
+                <span className="font-label text-[11px] text-light-on-surface-variant">
+                  Confirmed Orders
+                </span>
+                <p className="font-headline text-title-lg text-studio-red tabular-nums mt-1">
+                  {directSalesCount.toLocaleString('en-US')}
+                </p>
               </div>
             </div>
 
@@ -1710,7 +1830,43 @@ export function ArtistStudioView({
               </div>
             )}
 
-            <div className="flex items-center justify-between">
+            {/* Incoming Royalties & Direct Sales Statement */}
+            <div className="flex items-center justify-between pt-2">
+              <h2 className="font-headline text-title-lg text-light-on-surface flex items-center gap-2">
+                <Receipt className="w-5 h-5 text-studio-red" />
+                <span>Incoming Sales &amp; Royalty Statement ({recentSales.length})</span>
+              </h2>
+            </div>
+            <div className="rounded-lg bg-white border border-light-outline-variant divide-y divide-light-outline-variant">
+              {recentSales.length === 0 ? (
+                <div className="p-5 text-center font-body text-sm text-light-on-surface-variant">
+                  Confirmed Fapshi Mobile Money song, beat &amp; show ticket sales appear here automatically in real time.
+                </div>
+              ) : (
+                recentSales.map((s) => (
+                  <div key={s.id} className="p-3.5 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="font-label text-sm text-light-on-surface truncate">
+                        {s.title}{' '}
+                        <span className="font-mono text-[10px] uppercase text-light-on-surface-variant">
+                          ({s.itemType})
+                        </span>
+                      </p>
+                      <p className="font-mono text-[11px] text-light-on-surface-variant truncate">
+                        {s.purchasedAt} · Gross {formatXAF(s.amount)} · Fees{' '}
+                        {formatXAF((s.fapshiFee || 0) + (s.platformFee || 0))}
+                        {s.fapshiTransId ? ` · ${s.fapshiTransId}` : ''}
+                      </p>
+                    </div>
+                    <span className="font-mono text-sm font-semibold text-emerald-700 shrink-0 tabular-nums">
+                      +{formatXAF(s.artistShare)}
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="flex items-center justify-between pt-2">
               <h2 className="font-headline text-title-lg text-light-on-surface">
                 {t('payoutLedger')}
               </h2>
@@ -1772,7 +1928,7 @@ export function ArtistStudioView({
             { id: 'overview' as StudioTab, label: t('tabOverview'), icon: LayoutDashboard },
             { id: 'catalog' as StudioTab, label: t('tabCatalog'), icon: Disc3 },
             { id: 'upload' as StudioTab, label: t('tabUpload'), icon: CloudUpload },
-            { id: 'payouts' as StudioTab, label: t('tabPayouts'), icon: Banknote },
+            { id: 'payouts' as StudioTab, label: lang === 'fr' ? 'Finances' : 'Finance', icon: Banknote },
           ].map(({ id, label, icon: Icon }) => {
             const active = activeTab === id;
             return (
@@ -1793,6 +1949,20 @@ export function ArtistStudioView({
           })}
         </div>
       </nav>
+
+      {/* Full Streaming Release Manager Modal (Audio, Cover Art, Metadata, Pricing, ISRC, Voice Tag) */}
+      <EditReleaseModal
+        track={managingTrack}
+        onClose={() => setManagingTrack(null)}
+        onSaved={(updated) => {
+          onTrackPriceUpdated(updated);
+          setManagingTrack(updated);
+        }}
+        onOpenAiCoverForTrack={(tr) => {
+          setAiCoverTargetTrack(tr);
+          setAiCoverModalOpen(true);
+        }}
+      />
 
       {/* Free Optional AI Cover Art Studio Modal (DistroKid-style) */}
       <AiCoverStudioModal

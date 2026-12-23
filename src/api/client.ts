@@ -132,10 +132,25 @@ export interface PaymentStatusResult {
   purchase?: PurchaseRecord;
 }
 
+export interface StudioFinanceSummary {
+  availableBalanceXaf: number;
+  grossSalesXaf: number;
+  fapshiFeesXaf: number;
+  platformFeesXaf: number;
+  netEarnedXaf: number;
+  songSalesXaf: number;
+  beatSalesXaf: number;
+  ticketSalesXaf: number;
+  withdrawnGrossXaf: number;
+  withdrawnNetXaf: number;
+  withdrawalFeesXaf: number;
+}
+
 export interface StudioOverviewPayload {
   user: AuthUser;
   payouts: PayoutRecord[];
   recentSales: PurchaseRecord[];
+  financeSummary?: StudioFinanceSummary;
   feeConfig: PlatformFeeConfig;
   voiceTagConfig?: VoiceTagConfig;
   fapshi: FapshiGatewayStatus;
@@ -430,15 +445,32 @@ export const api = {
       title?: string;
       genre?: Genre;
       city?: string;
+      album?: string;
+      year?: number;
+      duration?: string;
+      bpm?: number;
+      musicalKey?: string;
       price?: number;
       stemsPrice?: number;
       exclusivePrice?: number;
+      isrcCode?: string;
+      rightsHolderName?: string;
+      voiceTagPosition?: VoiceTagPosition;
     }
   ) =>
     apiRequest<{ track: Track }>(`/api/studio/tracks/${encodeURIComponent(trackId)}`, {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }),
+
+  uploadTrackCover: (trackId: string, coverFile: File) => {
+    const fd = new FormData();
+    fd.append('cover', coverFile);
+    return apiRequest<{ track: Track; message: string }>(
+      `/api/studio/tracks/${encodeURIComponent(trackId)}/cover-upload`,
+      { method: 'POST', body: fd }
+    );
+  },
 
   deleteTrack: (trackId: string) =>
     apiRequest<{ ok: boolean; deletedId: string }>(

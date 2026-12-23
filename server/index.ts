@@ -1634,7 +1634,43 @@ export function createApiApp() {
       user.id
     );
     const salesRows = queryAll<DbTransactionRow>(
-      "SELECT * FROM transactions WHERE artist_id = ? AND status = 'SUCCESSFUL' ORDER BY COALESCE(confirmed_at, created_at) DESC LIMIT 30",
+      "SELECT * FROM transactions WHERE artist_id = ? AND status = 'SUCCESSFUL' ORDER BY COALESCE(confirmed_at, created_at) DESC LIMIT 50",
+      user.id
+    );
+
+    const salesAgg = queryOne<{
+      gross_sales: number | null;
+      fapshi_fees: number | null;
+      platform_fees: number | null;
+      net_earned: number | null;
+      song_sales: number | null;
+      beat_sales: number | null;
+      ticket_sales: number | null;
+    }>(
+      `SELECT
+        SUM(amount) as gross_sales,
+        SUM(fapshi_fee) as fapshi_fees,
+        SUM(platform_fee) as platform_fees,
+        SUM(artist_share) as net_earned,
+        SUM(CASE WHEN item_type IN ('track', 'ep') THEN artist_share ELSE 0 END) as song_sales,
+        SUM(CASE WHEN item_type = 'beat' THEN artist_share ELSE 0 END) as beat_sales,
+        SUM(CASE WHEN item_type = 'ticket' THEN artist_share ELSE 0 END) as ticket_sales
+      FROM transactions
+      WHERE artist_id = ? AND status = 'SUCCESSFUL'`,
+      user.id
+    );
+
+    const payoutAgg = queryOne<{
+      withdrawn_gross: number | null;
+      withdrawn_net: number | null;
+      withdraw_fees: number | null;
+    }>(
+      `SELECT
+        SUM(amount) as withdrawn_gross,
+        SUM(net_amount) as withdrawn_net,
+        SUM(fapshi_fee + momo_fee + platform_fee) as withdraw_fees
+      FROM payouts
+      WHERE artist_id = ? AND status = 'SUCCESSFUL'`,
       user.id
     );
 
@@ -1648,6 +1684,19 @@ export function createApiApp() {
       user: toAuthUser(user),
       payouts: payoutRows.map(mapPayoutRow),
       recentSales: salesRows.map(mapTransactionToPurchase),
+      financeSummary: {
+        availableBalanceXaf: user.wallet_balance,
+        grossSalesXaf: Math.max(salesAgg?.gross_sales || 0, user.direct_sales_revenue),
+        fapshiFeesXaf: salesAgg?.fapshi_fees || 0,
+        platformFeesXaf: salesAgg?.platform_fees || 0,
+        netEarnedXaf: Math.max(salesAgg?.net_earned || 0, user.direct_sales_revenue),
+        songSalesXaf: salesAgg?.song_sales || 0,
+        beatSalesXaf: salesAgg?.beat_sales || 0,
+        ticketSalesXaf: salesAgg?.ticket_sales || 0,
+        withdrawnGrossXaf: payoutAgg?.withdrawn_gross || 0,
+        withdrawnNetXaf: payoutAgg?.withdrawn_net || 0,
+        withdrawalFeesXaf: payoutAgg?.withdraw_fees || 0,
+      },
       feeConfig: getPlatformFeeConfig(),
       voiceTagConfig: (() => {
         const { blobId: _ignored, ...pub } = getVoiceTagConfig();
@@ -2149,6 +2198,61 @@ export function createApiApp() {
     }
   );
 
+  // Upload & replace Cover Art image directly on ANY existing song or beat (saved into SQLite!)
+  app.post(
+    '/api/studio/tracks/:id/cover-upload',
+    (req, res, next) => {
+      const authed = asAuthed(req);
+      if (!authed.currentUser) {
+        res.status(401).json({ error: 'Please sign in first.' });
+        return;
+      }
+      uploadMiddleware.single('cover')(req, res, (err) => {
+        if (err) {
+          res.status(400).json({ error: err instanceof Error ? err.message : 'Cover upload failed.' });
+          return;
+        }
+        next();
+      });
+    },
+    (req, res) => {
+      const authed = asAuthed(req);
+      const track = queryOne<DbTrackRow>('SELECT * FROM tracks WHERE id = ?', req.params.id);
+      if (!track) {
+        res.status(404).json({ error: 'Track not found.' });
+        return;
+      }
+      if (track.artist_id !== authed.currentUser!.id && authed.currentUser!.is_admin !== 1) {
+        res.status(403).json({ error: 'You can only update cover art on your own releases.' });
+        return;
+      }
+      const coverFile = req.file;
+      if (!coverFile || !fs.existsSync(coverFile.path)) {
+        res.status(400).json({ error: 'Select a JPG, PNG, or WEBP cover art image.' });
+        return;
+      }
+      const buf = fs.readFileSync(coverFile.path);
+      if (buf.length > 10 * 1024 * 1024) {
+        res.status(400).json({ error: 'Cover art image must be under 10 MB.' });
+        return;
+      }
+      const saved = saveMediaBlob({
+        kind: 'cover',
+        filename: coverFile.originalname || coverFile.filename,
+        mimeType: coverFile.mimetype || 'image/jpeg',
+        buffer: buf,
+      });
+      const coverUrl = `/api/media/${saved.id}`;
+      db.prepare('UPDATE tracks SET cover_blob_id = ?, cover = ? WHERE id = ?').run(
+        saved.id,
+        coverUrl,
+        track.id
+      );
+      const updated = queryOne<DbTrackRow>('SELECT * FROM tracks WHERE id = ?', track.id)!;
+      res.json({ track: mapTrackRow(updated), message: 'Cover art uploaded & saved into database.' });
+    }
+  );
+
   app.patch('/api/studio/tracks/:id', (req, res) => {
     const authed = asAuthed(req);
     if (!authed.currentUser) {
@@ -2172,8 +2276,45 @@ export function createApiApp() {
         : track.title;
     const validGenres: Genre[] = ['afropop', 'makossa', 'bikutsi', 'mbole', 'hiphop'];
     const nextGenre: Genre = validGenres.includes(body.genre) ? body.genre : (track.genre as Genre);
+    const genreLabelMap: Record<Genre, string> = {
+      makossa: track.kind === 'beat' ? 'Makossa Instrumental' : 'Makossa',
+      afropop: track.kind === 'beat' ? 'Afrobeats Instrumental' : 'Afropop',
+      bikutsi: track.kind === 'beat' ? 'Bikutsi Instrumental' : 'Bikutsi',
+      mbole: track.kind === 'beat' ? 'Mbole Instrumental' : 'Mbole',
+      hiphop: track.kind === 'beat' ? 'Hip-Hop / Rap Beat' : 'Hip-Hop / Rap',
+    };
+    const nextGenreLabel = genreLabelMap[nextGenre] || track.genre_label;
     const nextCity =
       typeof body.city === 'string' && body.city.trim() ? body.city.trim() : track.city;
+    const nextAlbum =
+      typeof body.album === 'string' ? body.album.trim() || null : track.album;
+    const nextYear =
+      body.year !== undefined && Number.isFinite(Number(body.year))
+        ? Math.max(1960, Math.min(2035, Math.round(Number(body.year))))
+        : track.year;
+    const rawDuration = typeof body.duration === 'string' ? body.duration.trim() : '';
+    const nextDuration = /^\d{2}:\d{2}$/.test(rawDuration) ? rawDuration : track.duration;
+    const [dm, ds] = nextDuration.split(':').map(Number);
+    const nextDurationSec = Math.max(15, (dm || 3) * 60 + (ds || 0));
+    const nextBpm =
+      body.bpm !== undefined && Number.isFinite(Number(body.bpm))
+        ? Math.max(60, Math.min(200, Math.round(Number(body.bpm))))
+        : track.bpm;
+    const nextKey =
+      typeof body.musicalKey === 'string' ? body.musicalKey.trim() || null : track.musical_key;
+    const nextIsrc =
+      typeof body.isrcCode === 'string' ? body.isrcCode.trim() || null : track.isrc_code;
+    const nextRightsHolder =
+      typeof body.rightsHolderName === 'string' && body.rightsHolderName.trim().length >= 2
+        ? body.rightsHolderName.trim()
+        : track.rights_holder_name;
+    const nextVoiceTagPos: VoiceTagPosition =
+      body.voiceTagPosition === 'start' ||
+      body.voiceTagPosition === 'end' ||
+      body.voiceTagPosition === 'both'
+        ? body.voiceTagPosition
+        : ((track.voice_tag_position as VoiceTagPosition) || 'start');
+
     const nextPrice =
       body.price !== undefined ? parseInt(String(body.price), 10) : track.price;
 
@@ -2201,9 +2342,40 @@ export function createApiApp() {
 
     db.prepare(`
       UPDATE tracks
-      SET title = ?, genre = ?, city = ?, price = ?, beat_prices = ?
+      SET title = ?,
+          genre = ?,
+          genre_label = ?,
+          city = ?,
+          album = ?,
+          year = ?,
+          duration = ?,
+          duration_sec = ?,
+          bpm = ?,
+          musical_key = ?,
+          price = ?,
+          beat_prices = ?,
+          isrc_code = ?,
+          rights_holder_name = ?,
+          voice_tag_position = ?
       WHERE id = ?
-    `).run(nextTitle, nextGenre, nextCity, nextPrice, nextBeatPrices, track.id);
+    `).run(
+      nextTitle,
+      nextGenre,
+      nextGenreLabel,
+      nextCity,
+      nextAlbum,
+      nextYear,
+      nextDuration,
+      nextDurationSec,
+      nextBpm,
+      nextKey,
+      nextPrice,
+      nextBeatPrices,
+      nextIsrc,
+      nextRightsHolder,
+      nextVoiceTagPos,
+      track.id
+    );
 
     const updated = queryOne<DbTrackRow>('SELECT * FROM tracks WHERE id = ?', track.id)!;
     res.json({ track: mapTrackRow(updated) });
