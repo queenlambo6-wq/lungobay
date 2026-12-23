@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import https from 'node:https';
 import type { MoMoNetwork } from '../src/types';
 import { isSmtpConfigured } from './mailer';
 
@@ -92,6 +93,48 @@ export function verifyWebhookSecret(incomingHeader: string | undefined): boolean
   return crypto.timingSafeEqual(a, b);
 }
 
+function httpsJsonRequest(
+  urlStr: string,
+  options: {
+    method: 'GET' | 'POST';
+    headers: Record<string, string>;
+    body?: string;
+    timeoutMs: number;
+  }
+): Promise<{ statusCode: number; text: string }> {
+  return new Promise((resolve, reject) => {
+    const u = new URL(urlStr);
+    const req = https.request(
+      {
+        protocol: u.protocol,
+        hostname: u.hostname,
+        port: u.port || 443,
+        path: `${u.pathname}${u.search}`,
+        method: options.method,
+        headers: options.headers,
+        family: 4,
+        timeout: options.timeoutMs,
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (chunk) => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
+        res.on('end', () => {
+          resolve({
+            statusCode: res.statusCode || 500,
+            text: Buffer.concat(chunks).toString('utf8'),
+          });
+        });
+      }
+    );
+    req.on('timeout', () => {
+      req.destroy(Object.assign(new Error('Fapshi request timed out'), { name: 'AbortError' }));
+    });
+    req.on('error', (err) => reject(err));
+    if (options.body) req.write(options.body);
+    req.end();
+  });
+}
+
 async function fapshiFetch<T>(
   endpoint: string,
   options: {
@@ -117,22 +160,26 @@ async function fapshiFetch<T>(
   }
 
   const url = `${cfg.baseUrl}${endpoint}`;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 20_000);
+  const payloadStr = options.body ? JSON.stringify(options.body) : undefined;
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'application/json',
+    apiuser,
+    apikey,
+  };
+  if (payloadStr) {
+    headers['Content-Length'] = String(Buffer.byteLength(payloadStr));
+  }
 
   try {
-    const res = await fetch(url, {
+    const res = await httpsJsonRequest(url, {
       method: options.method,
-      headers: {
-        'Content-Type': 'application/json',
-        apiuser,
-        apikey,
-      },
-      body: options.body ? JSON.stringify(options.body) : undefined,
-      signal: controller.signal,
+      headers,
+      body: payloadStr,
+      timeoutMs: 20_000,
     });
 
-    const text = await res.text();
+    const text = res.text;
     let parsed: Record<string, unknown> = {};
     try {
       parsed = text ? (JSON.parse(text) as Record<string, unknown>) : {};
@@ -140,12 +187,17 @@ async function fapshiFetch<T>(
       parsed = { raw: text };
     }
 
-    if (!res.ok) {
+    if (res.statusCode < 200 || res.statusCode >= 300) {
       const msg =
         (typeof parsed.message === 'string' && parsed.message) ||
         (typeof parsed.error === 'string' && parsed.error) ||
-        `Fapshi API returned HTTP ${res.status}`;
-      throw new FapshiError(msg, res.status >= 400 && res.status < 500 ? 400 : 502, 'FAPSHI_REJECTED', parsed);
+        `Fapshi API returned HTTP ${res.statusCode}`;
+      throw new FapshiError(
+        msg,
+        res.statusCode >= 400 && res.statusCode < 500 ? 400 : 502,
+        'FAPSHI_REJECTED',
+        parsed
+      );
     }
 
     return parsed as T;
@@ -159,8 +211,6 @@ async function fapshiFetch<T>(
       502,
       'FAPSHI_NETWORK_ERROR'
     );
-  } finally {
-    clearTimeout(timer);
   }
 }
 
