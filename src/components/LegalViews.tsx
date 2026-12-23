@@ -407,6 +407,14 @@ export function SiteMapView({
           <div className="flex flex-col divide-y divide-light-outline-variant">
             <button
               type="button"
+              onClick={() => onNavigate('mastering')}
+              className="py-2.5 flex items-center justify-between gap-2 text-left hover:text-studio-red"
+            >
+              <span className="font-body text-sm">Mix &amp; Mastering Studio (Ozone Online Mastering Console &amp; Stem Submissions)</span>
+              <ArrowRight className="w-3.5 h-3.5 shrink-0 opacity-60" />
+            </button>
+            <button
+              type="button"
               onClick={onOpenStudio}
               className="py-2.5 flex items-center justify-between gap-2 text-left hover:text-studio-red"
             >

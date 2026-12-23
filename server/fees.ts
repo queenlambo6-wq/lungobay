@@ -77,18 +77,60 @@ export function getPlanForTier(tier?: string | null): AccountPlanDefinition {
   return ACCOUNT_PLANS.free;
 }
 
+export const MIX_SERVICE_PACKAGES: Record<
+  'master_only' | 'two_track_mix' | 'full_stem_mix',
+  { id: 'master_only' | 'two_track_mix' | 'full_stem_mix'; name: string; priceXaf: number; turnaround: string; desc: string }
+> = {
+  master_only: {
+    id: 'master_only',
+    name: 'Pro Stereo Mastering',
+    priceXaf: 10000,
+    turnaround: '24 Hours',
+    desc: 'Submit your stereo WAV mix for analog EQ, loudness optimization (-9/-14 LUFS) & streaming-ready master.',
+  },
+  two_track_mix: {
+    id: 'two_track_mix',
+    name: '2-Track Vocal Mix & Master',
+    priceXaf: 25000,
+    turnaround: '48 Hours',
+    desc: 'Beat + Vocal stems mixed by Lungobay engineers: pitch tuning, vocal chain, FX sends & full commercial master.',
+  },
+  full_stem_mix: {
+    id: 'full_stem_mix',
+    name: 'Full Multi-Track Stem Mix & Master',
+    priceXaf: 50000,
+    turnaround: '72 Hours',
+    desc: 'Unlimited drum/instrument/vocal stems (ZIP/WAV): full balance, automation, analog master + clean & performance edits.',
+  },
+};
+
 export function calculateSaleBreakdown(
   grossAmount: number,
-  itemType: 'track' | 'ep' | 'beat' | 'subscription' | 'ticket',
+  itemType: 'track' | 'ep' | 'beat' | 'subscription' | 'ticket' | 'mixing',
   cfg: PlatformFeeConfig,
   creatorTier: AccountTier = 'free'
 ): SaleFeeBreakdown {
   const safeGross = Math.max(0, Math.round(grossAmount));
   const fapshiPct = Math.max(0, Math.min(25, Number(cfg.fapshiCollectionFeePct) || 0));
 
-  // Platform subscriptions (Featured / Gold upgrades) go 100% to Lungobay after Fapshi 3% fee
-  if (itemType === 'subscription') {
+  // Platform subscriptions & Lungobay In-House Mix/Master services
+  if (itemType === 'subscription' || itemType === 'mixing') {
     const fapshiCollectionFee = Math.round((safeGross * fapshiPct) / 100);
+    if (itemType === 'mixing') {
+      // 30% platform margin, 70% to studio engineer
+      const platformProfit = Math.round((safeGross * 30) / 100);
+      const creatorNetShare = Math.max(0, safeGross - fapshiCollectionFee - platformProfit);
+      return {
+        grossAmount: safeGross,
+        fapshiCollectionFee,
+        platformProfit,
+        totalDeducted: fapshiCollectionFee + platformProfit,
+        creatorNetShare,
+        fapshiCollectionFeePct: fapshiPct,
+        platformProfitPct: 30,
+        creatorSharePct: Number(((creatorNetShare / Math.max(1, safeGross)) * 100).toFixed(2)),
+      };
+    }
     const platformProfit = Math.max(0, safeGross - fapshiCollectionFee);
     return {
       grossAmount: safeGross,

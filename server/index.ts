@@ -16,6 +16,7 @@ import {
   db,
   DbEmailDeliveryRow,
   DbEventRow,
+  DbMixOrderRow,
   DbPayoutRow,
   DbTicketRow,
   DbTrackRow,
@@ -32,6 +33,7 @@ import {
   mapArtistRow,
   mapEmailDeliveryRow,
   mapEventRow,
+  mapMixOrderRow,
   mapPayoutRow,
   mapTicketRow,
   mapTrackRow,
@@ -64,6 +66,7 @@ import {
   calculateSaleBreakdown,
   calculateWithdrawalBreakdown,
   getPlanForTier,
+  MIX_SERVICE_PACKAGES,
 } from './fees';
 import { syncCatalogRealMediaToDatabase } from './mediaSync';
 import { sendPurchaseDeliveryEmail, verifySignedDownloadToken } from './mailer';
@@ -137,6 +140,20 @@ const uploadMiddleware = multer({
         /\.(pdf|jpg|jpeg|png|webp)$/i.test(file.originalname || '');
       if (!ok) {
         cb(new Error('Ownership proof must be PDF, JPG, PNG, or WEBP.'));
+        return;
+      }
+      cb(null, true);
+      return;
+    }
+    if (file.fieldname === 'stems' || file.fieldname === 'master') {
+      const ok =
+        file.mimetype.startsWith('audio/') ||
+        file.mimetype.includes('zip') ||
+        file.mimetype.includes('rar') ||
+        file.mimetype === 'application/octet-stream' ||
+        /\.(zip|rar|7z|wav|mp3|flac|m4a|ogg|aif|aiff)$/i.test(file.originalname || '');
+      if (!ok) {
+        cb(new Error('Stems or master file must be ZIP, RAR, WAV, MP3, FLAC, or M4A.'));
         return;
       }
       cb(null, true);
@@ -536,7 +553,7 @@ async function deliverPurchaseToEmail(tx: DbTransactionRow, recipientEmail: stri
 
 function resolvePurchaseItem(
   params: {
-    itemType: 'track' | 'ep' | 'beat' | 'subscription' | 'ticket';
+    itemType: 'track' | 'ep' | 'beat' | 'subscription' | 'ticket' | 'mixing';
     itemId: string;
     licenseTier?: BeatLicenseTier;
     ticketTierId?: string;
@@ -544,7 +561,7 @@ function resolvePurchaseItem(
   },
   buyerTier: AccountTier = 'free'
 ): {
-  itemType: 'track' | 'ep' | 'beat' | 'subscription' | 'ticket';
+  itemType: 'track' | 'ep' | 'beat' | 'subscription' | 'ticket' | 'mixing';
   itemId: string;
   title: string;
   artist: string;
@@ -553,6 +570,26 @@ function resolvePurchaseItem(
   amount: number;
   licenseTier: string | null;
 } {
+  if (params.itemType === 'mixing') {
+    const order = queryOne<DbMixOrderRow>('SELECT * FROM mix_orders WHERE id = ?', params.itemId);
+    if (!order) {
+      throw new FapshiError('Mix & Mastering project order not found.', 404, 'MIX_ORDER_NOT_FOUND');
+    }
+    const pkg =
+      MIX_SERVICE_PACKAGES[order.service_tier as keyof typeof MIX_SERVICE_PACKAGES] ||
+      MIX_SERVICE_PACKAGES.two_track_mix;
+    return {
+      itemType: 'mixing',
+      itemId: order.id,
+      title: `${pkg.name}: ${order.track_title}`,
+      artist: 'Lungobay Mastering Engineers',
+      artistId: 'kezzy-west',
+      trackIds: [],
+      amount: order.amount_xaf,
+      licenseTier: order.service_tier,
+    };
+  }
+
   if (params.itemType === 'ticket') {
     const ev = queryOne<DbEventRow>('SELECT * FROM events WHERE id = ?', params.itemId);
     if (!ev || ev.status === 'cancelled') {
@@ -2455,6 +2492,9 @@ export function createApiApp() {
       transactions: transactions.map(mapTransactionToPurchase),
       payouts: payouts.map(mapPayoutRow),
       emailDeliveries: emailDeliveries.map(mapEmailDeliveryRow),
+      mixOrders: queryAll<DbMixOrderRow>('SELECT * FROM mix_orders ORDER BY created_at DESC').map(
+        mapMixOrderRow
+      ),
     });
   });
 
@@ -2897,6 +2937,218 @@ export function createApiApp() {
   });
 
   // =========================================================
+  // 8B. MIX & MASTERING STEM SUBMISSIONS & ENGINEER DELIVERY
+  // =========================================================
+  app.get('/api/mixing/orders', (req, res) => {
+    const authed = asAuthed(req);
+    const rows = authed.currentUser
+      ? authed.currentUser.is_admin === 1
+        ? queryAll<DbMixOrderRow>('SELECT * FROM mix_orders ORDER BY created_at DESC')
+        : queryAll<DbMixOrderRow>(
+            'SELECT * FROM mix_orders WHERE user_id = ? OR buyer_token = ? ORDER BY created_at DESC',
+            authed.currentUser.id,
+            authed.buyerToken
+          )
+      : queryAll<DbMixOrderRow>(
+          'SELECT * FROM mix_orders WHERE buyer_token = ? ORDER BY created_at DESC',
+          authed.buyerToken
+        );
+    res.json({
+      orders: rows.map(mapMixOrderRow),
+      packages: Object.values(MIX_SERVICE_PACKAGES),
+    });
+  });
+
+  app.post(
+    '/api/mixing/orders',
+    (req, res, next) => {
+      uploadMiddleware.single('stems')(req, res, (err) => {
+        if (err) {
+          res.status(400).json({ error: err instanceof Error ? err.message : 'Stem upload failed.' });
+          return;
+        }
+        next();
+      });
+    },
+    (req, res) => {
+      const authed = asAuthed(req);
+      const trackTitle = String(req.body?.trackTitle || '').trim();
+      const artistName = String(req.body?.artistName || authed.currentUser?.name || '').trim();
+      const artistEmail = String(req.body?.artistEmail || authed.currentUser?.email || '').trim();
+      const genre = String(req.body?.genre || 'Afropop').trim();
+      const bpm = Math.max(60, Math.min(200, parseInt(String(req.body?.bpm || '110'), 10) || 110));
+      const rawTier = String(req.body?.serviceTier || 'two_track_mix');
+      const serviceTier =
+        rawTier === 'master_only' || rawTier === 'full_stem_mix' ? rawTier : 'two_track_mix';
+      const pkg = MIX_SERVICE_PACKAGES[serviceTier];
+      const referenceUrl = String(req.body?.referenceUrl || '').trim() || null;
+      const notes = String(req.body?.notes || '').trim() || null;
+
+      if (trackTitle.length < 2 || artistName.length < 2) {
+        res.status(400).json({ error: 'Enter both track title and artist name.' });
+        return;
+      }
+
+      const file = req.file;
+      let stemsBlobId: string | null = null;
+      let stemsFilename: string | null = null;
+      let stemsSizeBytes: number | null = null;
+
+      if (file && fs.existsSync(file.path)) {
+        const buf = fs.readFileSync(file.path);
+        const saved = saveMediaBlob({
+          kind: 'audio',
+          filename: file.originalname || file.filename,
+          mimeType: file.mimetype || 'application/octet-stream',
+          buffer: buf,
+        });
+        stemsBlobId = saved.id;
+        stemsFilename = file.originalname || file.filename;
+        stemsSizeBytes = buf.length;
+      }
+
+      const id = `mix_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+      db.prepare(`
+        INSERT INTO mix_orders (
+          id, user_id, buyer_token, artist_name, artist_email, track_title, genre, bpm,
+          service_tier, amount_xaf, payment_status, order_status, reference_url, notes,
+          stems_blob_id, stems_filename, stems_size_bytes
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'UNPAID', 'submitted', ?, ?, ?, ?, ?)
+      `).run(
+        id,
+        authed.currentUser?.id ?? null,
+        authed.buyerToken,
+        artistName,
+        artistEmail || null,
+        trackTitle,
+        genre,
+        bpm,
+        serviceTier,
+        pkg.priceXaf,
+        referenceUrl,
+        notes,
+        stemsBlobId,
+        stemsFilename,
+        stemsSizeBytes
+      );
+
+      const created = queryOne<DbMixOrderRow>('SELECT * FROM mix_orders WHERE id = ?', id)!;
+      res.status(201).json({ order: mapMixOrderRow(created) });
+    }
+  );
+
+  app.get('/api/mixing/orders/:id/stems', (req, res) => {
+    const authed = asAuthed(req);
+    const order = queryOne<DbMixOrderRow>('SELECT * FROM mix_orders WHERE id = ?', req.params.id);
+    if (!order || !order.stems_blob_id) {
+      res.status(404).send('Stems file not found.');
+      return;
+    }
+    const allowed =
+      order.buyer_token === authed.buyerToken ||
+      (authed.currentUser && (order.user_id === authed.currentUser.id || authed.currentUser.is_admin === 1));
+    if (!allowed) {
+      res.status(403).send('Unauthorized.');
+      return;
+    }
+    const blob = getMediaBlob(order.stems_blob_id);
+    if (!blob) {
+      res.status(404).send('Stems blob missing.');
+      return;
+    }
+    res.setHeader('Content-Type', blob.mime_type || 'application/octet-stream');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${(order.stems_filename || 'stems.zip').replace(/"/g, '')}"`
+    );
+    res.send(Buffer.from(blob.data));
+  });
+
+  app.get('/api/mixing/orders/:id/master', (req, res) => {
+    const authed = asAuthed(req);
+    const order = queryOne<DbMixOrderRow>('SELECT * FROM mix_orders WHERE id = ?', req.params.id);
+    if (!order || !order.mastered_blob_id) {
+      res.status(404).send('Finished master not ready yet.');
+      return;
+    }
+    const allowed =
+      order.buyer_token === authed.buyerToken ||
+      (authed.currentUser && (order.user_id === authed.currentUser.id || authed.currentUser.is_admin === 1));
+    if (!allowed) {
+      res.status(403).send('Unauthorized.');
+      return;
+    }
+    const blob = getMediaBlob(order.mastered_blob_id);
+    if (!blob) {
+      res.status(404).send('Master blob missing.');
+      return;
+    }
+    res.setHeader('Content-Type', blob.mime_type || 'audio/wav');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${(order.mastered_filename || 'lungobay-master.wav').replace(/"/g, '')}"`
+    );
+    res.send(Buffer.from(blob.data));
+  });
+
+  app.post(
+    '/api/admin/mixing/orders/:id/deliver',
+    requireAdmin,
+    (req, res, next) => {
+      uploadMiddleware.single('master')(req, res, (err) => {
+        if (err) {
+          res.status(400).json({ error: err instanceof Error ? err.message : 'Master delivery upload failed.' });
+          return;
+        }
+        next();
+      });
+    },
+    (req, res) => {
+      const order = queryOne<DbMixOrderRow>('SELECT * FROM mix_orders WHERE id = ?', req.params.id);
+      if (!order) {
+        res.status(404).json({ error: 'Mix order not found.' });
+        return;
+      }
+      const engineerNotes = String(req.body?.engineerNotes || '').trim() || order.engineer_notes;
+      let masteredBlobId = order.mastered_blob_id;
+      let masteredFilename = order.mastered_filename;
+      let nextStatus =
+        req.body?.orderStatus === 'in_progress' || req.body?.orderStatus === 'mastered_ready'
+          ? String(req.body.orderStatus)
+          : order.order_status;
+
+      if (req.file && fs.existsSync(req.file.path)) {
+        const buf = fs.readFileSync(req.file.path);
+        const saved = saveMediaBlob({
+          kind: 'audio',
+          filename: req.file.originalname || req.file.filename,
+          mimeType: req.file.mimetype || 'audio/wav',
+          buffer: buf,
+        });
+        masteredBlobId = saved.id;
+        masteredFilename = req.file.originalname || req.file.filename;
+        nextStatus = 'mastered_ready';
+      }
+
+      db.prepare(`
+        UPDATE mix_orders
+        SET mastered_blob_id = ?,
+            mastered_filename = ?,
+            engineer_notes = ?,
+            order_status = ?,
+            updated_at = datetime('now')
+        WHERE id = ?
+      `).run(masteredBlobId, masteredFilename, engineerNotes, nextStatus, order.id);
+
+      const updated = queryOne<DbMixOrderRow>('SELECT * FROM mix_orders WHERE id = ?', order.id)!;
+      res.json({
+        order: mapMixOrderRow(updated),
+        message: `Updated "${updated.track_title}" (${updated.order_status.replace('_', ' ')}).`,
+      });
+    }
+  );
+
+  // =========================================================
   // 9. DYNAMIC SEO SITEMAP.XML & ROBOTS.TXT
   // =========================================================
   app.get('/robots.txt', (req, res) => {
@@ -2913,6 +3165,7 @@ export function createApiApp() {
       { loc: `${origin}/`, priority: '1.0', freq: 'daily' },
       { loc: `${origin}/?view=beats`, priority: '0.9', freq: 'daily' },
       { loc: `${origin}/?view=events`, priority: '0.9', freq: 'daily' },
+      { loc: `${origin}/?view=mastering`, priority: '0.9', freq: 'weekly' },
       { loc: `${origin}/?view=charts`, priority: '0.8', freq: 'daily' },
       { loc: `${origin}/?view=artists`, priority: '0.8', freq: 'weekly' },
       { loc: `${origin}/?view=library`, priority: '0.6', freq: 'weekly' },
@@ -3197,6 +3450,218 @@ export async function createApp() {
   });
 
   // =========================================================
+  // 8B. MIX & MASTERING STEM SUBMISSIONS & ENGINEER DELIVERY
+  // =========================================================
+  app.get('/api/mixing/orders', (req, res) => {
+    const authed = asAuthed(req);
+    const rows = authed.currentUser
+      ? authed.currentUser.is_admin === 1
+        ? queryAll<DbMixOrderRow>('SELECT * FROM mix_orders ORDER BY created_at DESC')
+        : queryAll<DbMixOrderRow>(
+            'SELECT * FROM mix_orders WHERE user_id = ? OR buyer_token = ? ORDER BY created_at DESC',
+            authed.currentUser.id,
+            authed.buyerToken
+          )
+      : queryAll<DbMixOrderRow>(
+          'SELECT * FROM mix_orders WHERE buyer_token = ? ORDER BY created_at DESC',
+          authed.buyerToken
+        );
+    res.json({
+      orders: rows.map(mapMixOrderRow),
+      packages: Object.values(MIX_SERVICE_PACKAGES),
+    });
+  });
+
+  app.post(
+    '/api/mixing/orders',
+    (req, res, next) => {
+      uploadMiddleware.single('stems')(req, res, (err) => {
+        if (err) {
+          res.status(400).json({ error: err instanceof Error ? err.message : 'Stem upload failed.' });
+          return;
+        }
+        next();
+      });
+    },
+    (req, res) => {
+      const authed = asAuthed(req);
+      const trackTitle = String(req.body?.trackTitle || '').trim();
+      const artistName = String(req.body?.artistName || authed.currentUser?.name || '').trim();
+      const artistEmail = String(req.body?.artistEmail || authed.currentUser?.email || '').trim();
+      const genre = String(req.body?.genre || 'Afropop').trim();
+      const bpm = Math.max(60, Math.min(200, parseInt(String(req.body?.bpm || '110'), 10) || 110));
+      const rawTier = String(req.body?.serviceTier || 'two_track_mix');
+      const serviceTier =
+        rawTier === 'master_only' || rawTier === 'full_stem_mix' ? rawTier : 'two_track_mix';
+      const pkg = MIX_SERVICE_PACKAGES[serviceTier];
+      const referenceUrl = String(req.body?.referenceUrl || '').trim() || null;
+      const notes = String(req.body?.notes || '').trim() || null;
+
+      if (trackTitle.length < 2 || artistName.length < 2) {
+        res.status(400).json({ error: 'Enter both track title and artist name.' });
+        return;
+      }
+
+      const file = req.file;
+      let stemsBlobId: string | null = null;
+      let stemsFilename: string | null = null;
+      let stemsSizeBytes: number | null = null;
+
+      if (file && fs.existsSync(file.path)) {
+        const buf = fs.readFileSync(file.path);
+        const saved = saveMediaBlob({
+          kind: 'audio',
+          filename: file.originalname || file.filename,
+          mimeType: file.mimetype || 'application/octet-stream',
+          buffer: buf,
+        });
+        stemsBlobId = saved.id;
+        stemsFilename = file.originalname || file.filename;
+        stemsSizeBytes = buf.length;
+      }
+
+      const id = `mix_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+      db.prepare(`
+        INSERT INTO mix_orders (
+          id, user_id, buyer_token, artist_name, artist_email, track_title, genre, bpm,
+          service_tier, amount_xaf, payment_status, order_status, reference_url, notes,
+          stems_blob_id, stems_filename, stems_size_bytes
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'UNPAID', 'submitted', ?, ?, ?, ?, ?)
+      `).run(
+        id,
+        authed.currentUser?.id ?? null,
+        authed.buyerToken,
+        artistName,
+        artistEmail || null,
+        trackTitle,
+        genre,
+        bpm,
+        serviceTier,
+        pkg.priceXaf,
+        referenceUrl,
+        notes,
+        stemsBlobId,
+        stemsFilename,
+        stemsSizeBytes
+      );
+
+      const created = queryOne<DbMixOrderRow>('SELECT * FROM mix_orders WHERE id = ?', id)!;
+      res.status(201).json({ order: mapMixOrderRow(created) });
+    }
+  );
+
+  app.get('/api/mixing/orders/:id/stems', (req, res) => {
+    const authed = asAuthed(req);
+    const order = queryOne<DbMixOrderRow>('SELECT * FROM mix_orders WHERE id = ?', req.params.id);
+    if (!order || !order.stems_blob_id) {
+      res.status(404).send('Stems file not found.');
+      return;
+    }
+    const allowed =
+      order.buyer_token === authed.buyerToken ||
+      (authed.currentUser && (order.user_id === authed.currentUser.id || authed.currentUser.is_admin === 1));
+    if (!allowed) {
+      res.status(403).send('Unauthorized.');
+      return;
+    }
+    const blob = getMediaBlob(order.stems_blob_id);
+    if (!blob) {
+      res.status(404).send('Stems blob missing.');
+      return;
+    }
+    res.setHeader('Content-Type', blob.mime_type || 'application/octet-stream');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${(order.stems_filename || 'stems.zip').replace(/"/g, '')}"`
+    );
+    res.send(Buffer.from(blob.data));
+  });
+
+  app.get('/api/mixing/orders/:id/master', (req, res) => {
+    const authed = asAuthed(req);
+    const order = queryOne<DbMixOrderRow>('SELECT * FROM mix_orders WHERE id = ?', req.params.id);
+    if (!order || !order.mastered_blob_id) {
+      res.status(404).send('Finished master not ready yet.');
+      return;
+    }
+    const allowed =
+      order.buyer_token === authed.buyerToken ||
+      (authed.currentUser && (order.user_id === authed.currentUser.id || authed.currentUser.is_admin === 1));
+    if (!allowed) {
+      res.status(403).send('Unauthorized.');
+      return;
+    }
+    const blob = getMediaBlob(order.mastered_blob_id);
+    if (!blob) {
+      res.status(404).send('Master blob missing.');
+      return;
+    }
+    res.setHeader('Content-Type', blob.mime_type || 'audio/wav');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${(order.mastered_filename || 'lungobay-master.wav').replace(/"/g, '')}"`
+    );
+    res.send(Buffer.from(blob.data));
+  });
+
+  app.post(
+    '/api/admin/mixing/orders/:id/deliver',
+    requireAdmin,
+    (req, res, next) => {
+      uploadMiddleware.single('master')(req, res, (err) => {
+        if (err) {
+          res.status(400).json({ error: err instanceof Error ? err.message : 'Master delivery upload failed.' });
+          return;
+        }
+        next();
+      });
+    },
+    (req, res) => {
+      const order = queryOne<DbMixOrderRow>('SELECT * FROM mix_orders WHERE id = ?', req.params.id);
+      if (!order) {
+        res.status(404).json({ error: 'Mix order not found.' });
+        return;
+      }
+      const engineerNotes = String(req.body?.engineerNotes || '').trim() || order.engineer_notes;
+      let masteredBlobId = order.mastered_blob_id;
+      let masteredFilename = order.mastered_filename;
+      let nextStatus =
+        req.body?.orderStatus === 'in_progress' || req.body?.orderStatus === 'mastered_ready'
+          ? String(req.body.orderStatus)
+          : order.order_status;
+
+      if (req.file && fs.existsSync(req.file.path)) {
+        const buf = fs.readFileSync(req.file.path);
+        const saved = saveMediaBlob({
+          kind: 'audio',
+          filename: req.file.originalname || req.file.filename,
+          mimeType: req.file.mimetype || 'audio/wav',
+          buffer: buf,
+        });
+        masteredBlobId = saved.id;
+        masteredFilename = req.file.originalname || req.file.filename;
+        nextStatus = 'mastered_ready';
+      }
+
+      db.prepare(`
+        UPDATE mix_orders
+        SET mastered_blob_id = ?,
+            mastered_filename = ?,
+            engineer_notes = ?,
+            order_status = ?,
+            updated_at = datetime('now')
+        WHERE id = ?
+      `).run(masteredBlobId, masteredFilename, engineerNotes, nextStatus, order.id);
+
+      const updated = queryOne<DbMixOrderRow>('SELECT * FROM mix_orders WHERE id = ?', order.id)!;
+      res.json({
+        order: mapMixOrderRow(updated),
+        message: `Updated "${updated.track_title}" (${updated.order_status.replace('_', ' ')}).`,
+      });
+    }
+  );
+
+  // =========================================================
   // 9. DYNAMIC SEO SITEMAP.XML & ROBOTS.TXT
   // =========================================================
   app.get('/robots.txt', (req, res) => {
@@ -3213,6 +3678,7 @@ export async function createApp() {
       { loc: `${origin}/`, priority: '1.0', freq: 'daily' },
       { loc: `${origin}/?view=beats`, priority: '0.9', freq: 'daily' },
       { loc: `${origin}/?view=events`, priority: '0.9', freq: 'daily' },
+      { loc: `${origin}/?view=mastering`, priority: '0.9', freq: 'weekly' },
       { loc: `${origin}/?view=charts`, priority: '0.8', freq: 'daily' },
       { loc: `${origin}/?view=artists`, priority: '0.8', freq: 'weekly' },
       { loc: `${origin}/?view=library`, priority: '0.6', freq: 'weekly' },

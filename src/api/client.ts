@@ -10,6 +10,8 @@ import type {
   EventTicketTier,
   FapshiGatewayStatus,
   Genre,
+  MixMasterOrder,
+  MixServiceTier,
   MoMoNetwork,
   OwnershipProofType,
   OwnershipStatus,
@@ -180,6 +182,7 @@ export interface AdminOverviewPayload {
   transactions: PurchaseRecord[];
   payouts: PayoutRecord[];
   emailDeliveries: EmailDeliveryRecord[];
+  mixOrders?: MixMasterOrder[];
 }
 
 export const api = {
@@ -241,7 +244,7 @@ export const api = {
 
   // Fapshi Collections (Songs, Beats, EPs, Show Tickets, and Featured/Gold Account Upgrades)
   directPay: (payload: {
-    itemType: 'track' | 'ep' | 'beat' | 'subscription' | 'ticket';
+    itemType: 'track' | 'ep' | 'beat' | 'subscription' | 'ticket' | 'mixing';
     itemId: string;
     licenseTier?: BeatLicenseTier;
     ticketTierId?: string;
@@ -257,7 +260,7 @@ export const api = {
     }),
 
   initiateHostedPay: (payload: {
-    itemType: 'track' | 'ep' | 'beat' | 'subscription' | 'ticket';
+    itemType: 'track' | 'ep' | 'beat' | 'subscription' | 'ticket' | 'mixing';
     itemId: string;
     licenseTier?: BeatLicenseTier;
     ticketTierId?: string;
@@ -552,6 +555,60 @@ export const api = {
     fd.append('audio', audioFile);
     return apiRequest<{ voiceTagConfig: VoiceTagConfig; message: string }>(
       '/api/admin/voice-tag/upload',
+      { method: 'POST', body: fd }
+    );
+  },
+
+  // Mix & Mastering Stem Orders
+  getMixOrders: () =>
+    apiRequest<{
+      orders: MixMasterOrder[];
+      packages: Array<{
+        id: MixServiceTier;
+        name: string;
+        priceXaf: number;
+        turnaround: string;
+        desc: string;
+      }>;
+    }>('/api/mixing/orders'),
+
+  submitMixOrder: (payload: {
+    trackTitle: string;
+    artistName: string;
+    artistEmail?: string;
+    genre: string;
+    bpm: number;
+    serviceTier: MixServiceTier;
+    referenceUrl?: string;
+    notes?: string;
+    stemsFile?: File | null;
+  }) => {
+    const fd = new FormData();
+    fd.append('trackTitle', payload.trackTitle);
+    fd.append('artistName', payload.artistName);
+    if (payload.artistEmail) fd.append('artistEmail', payload.artistEmail);
+    fd.append('genre', payload.genre);
+    fd.append('bpm', String(payload.bpm));
+    fd.append('serviceTier', payload.serviceTier);
+    if (payload.referenceUrl) fd.append('referenceUrl', payload.referenceUrl);
+    if (payload.notes) fd.append('notes', payload.notes);
+    if (payload.stemsFile) fd.append('stems', payload.stemsFile);
+    return apiRequest<{ order: MixMasterOrder }>('/api/mixing/orders', {
+      method: 'POST',
+      body: fd,
+    });
+  },
+
+  deliverMixOrderMaster: (
+    orderId: string,
+    payload: { orderStatus?: 'in_progress' | 'mastered_ready'; engineerNotes?: string; masterFile?: File | null }
+  ) => {
+    const fd = new FormData();
+    if (payload.orderStatus) fd.append('orderStatus', payload.orderStatus);
+    if (payload.engineerNotes) fd.append('engineerNotes', payload.engineerNotes);
+    if (payload.masterFile) fd.append('master', payload.masterFile);
+    return apiRequest<{ order: MixMasterOrder; message: string }>(
+      `/api/admin/mixing/orders/${encodeURIComponent(orderId)}/deliver`,
       { method: 'POST', body: fd }
     );
   },

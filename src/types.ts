@@ -4,6 +4,7 @@ export type AppView =
   | 'discover'
   | 'beats'
   | 'events'
+  | 'mastering'
   | 'charts'
   | 'library'
   | 'artists'
@@ -219,7 +220,7 @@ export interface PayoutRecord {
 export interface PurchaseRecord {
   id: string;
   itemId: string;
-  itemType: 'track' | 'ep' | 'beat' | 'subscription' | 'ticket';
+  itemType: 'track' | 'ep' | 'beat' | 'subscription' | 'ticket' | 'mixing';
   licenseTier?: BeatLicenseTier;
   title: string;
   artist: string;
@@ -323,5 +324,33 @@ export interface EventTicketPass {
   totalAmount: number;
   checkedIn: boolean;
   checkedInAt?: string;
+  createdAt: string;
+}
+
+export type MixServiceTier = 'master_only' | 'two_track_mix' | 'full_stem_mix';
+
+export type MixOrderStatus = 'submitted' | 'in_progress' | 'mastered_ready';
+
+export interface MixMasterOrder {
+  id: string;
+  userId?: string;
+  artistName: string;
+  artistEmail?: string;
+  trackTitle: string;
+  genre: string;
+  bpm: number;
+  serviceTier: MixServiceTier;
+  serviceLabel: string;
+  amountXaf: number;
+  paymentStatus: 'UNPAID' | 'PAID';
+  orderStatus: MixOrderStatus;
+  referenceUrl?: string;
+  notes?: string;
+  stemsFilename?: string;
+  stemsSizeBytes?: number;
+  hasStems: boolean;
+  masteredFilename?: string;
+  hasMasteredFile: boolean;
+  engineerNotes?: string;
   createdAt: string;
 }

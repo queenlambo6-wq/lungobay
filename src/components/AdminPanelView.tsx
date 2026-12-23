@@ -34,7 +34,7 @@ import { LanguageToggle, useI18n } from '../i18n';
 import { TierBadge } from './TierBadge';
 import { audioEngine } from '../utils/audioEngine';
 
-type AdminTab = 'overview' | 'rights' | 'fees' | 'users' | 'catalog' | 'ledger' | 'database';
+type AdminTab = 'overview' | 'rights' | 'mixing' | 'fees' | 'users' | 'catalog' | 'ledger' | 'database';
 
 interface AdminPanelViewProps {
   user: AuthUser | null;
@@ -235,6 +235,11 @@ export function AdminPanelView({
                     ? `Rights & Authenticity (${pendingRightsCount} pending)`
                     : 'Rights & Authenticity',
                 icon: ShieldCheck,
+              },
+              {
+                id: 'mixing' as AdminTab,
+                label: `Mix & Master (${data?.mixOrders?.length ?? 0})`,
+                icon: FileAudio,
               },
               { id: 'fees' as AdminTab, label: 'Fees & Commissions', icon: Sliders },
               { id: 'users' as AdminTab, label: `Artists & Users (${data?.users.length ?? 0})`, icon: Users },
@@ -600,6 +605,146 @@ export function AdminPanelView({
                         </div>
                       );
                     })}
+                </div>
+              </div>
+            )}
+
+            {/* MIX & MASTERING STEM ORDERS FULFILLMENT TAB */}
+            {tab === 'mixing' && (
+              <div className="flex flex-col gap-4">
+                <div className="rounded-lg bg-studio-black text-white border border-studio-border p-5 flex flex-wrap items-center justify-between gap-4">
+                  <div>
+                    <span className="font-label text-label-sm text-studio-red">
+                      Lungobay Audio Engineering Queue
+                    </span>
+                    <h2 className="font-headline text-headline-md mt-0.5">
+                      Mix &amp; Mastering Stem Orders ({data.mixOrders?.length ?? 0})
+                    </h2>
+                    <p className="font-body text-sm text-studio-muted mt-1">
+                      Download artist stems, mark orders In Progress, and upload the finished mastered WAV/MP3 straight back to the artist.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="rounded-lg bg-white border border-light-outline-variant divide-y divide-light-outline-variant">
+                  {!data.mixOrders || data.mixOrders.length === 0 ? (
+                    <p className="p-8 text-center font-body text-sm text-light-on-surface-variant">
+                      No stem mix/mastering orders submitted yet.
+                    </p>
+                  ) : (
+                    data.mixOrders.map((ord) => (
+                      <div
+                        key={ord.id}
+                        className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                      >
+                        <div className="flex flex-col gap-1 min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-title text-title-md text-light-on-surface">
+                              {ord.trackTitle}
+                            </span>
+                            <span className="rounded bg-light-surface-container-low px-2 py-0.5 font-mono text-xs">
+                              {ord.serviceLabel} · {formatXAF(ord.amountXaf)} ({ord.paymentStatus})
+                            </span>
+                            <span className="rounded-full bg-studio-black text-white px-2.5 py-0.5 font-mono text-[10px] uppercase">
+                              {ord.orderStatus.replace('_', ' ')}
+                            </span>
+                          </div>
+                          <p className="font-label text-xs text-light-on-surface-variant">
+                            Artist: <strong>{ord.artistName}</strong> ({ord.artistEmail || 'no email'}) ·{' '}
+                            {ord.genre} · {ord.bpm} BPM · Submitted {ord.createdAt}
+                          </p>
+                          {ord.notes && (
+                            <p className="font-body text-xs text-light-on-surface-variant">
+                              Artist Notes: {ord.notes}
+                            </p>
+                          )}
+                          {ord.referenceUrl && (
+                            <p className="font-mono text-[11px] text-studio-red truncate">
+                              Ref: {ord.referenceUrl}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          {ord.hasStems && (
+                            <a
+                              href={`/api/mixing/orders/${encodeURIComponent(ord.id)}/stems`}
+                              className="inline-flex items-center gap-1 rounded border border-light-outline-variant bg-white px-3 py-1.5 font-label text-xs hover:border-studio-black"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                              <span>Download Stems</span>
+                            </a>
+                          )}
+                          {ord.orderStatus === 'submitted' && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const res = await api.deliverMixOrderMaster(ord.id, {
+                                  orderStatus: 'in_progress',
+                                  engineerNotes: 'Assigned to Lungobay Mastering Engineer.',
+                                });
+                                setData((prev) =>
+                                  prev
+                                    ? {
+                                        ...prev,
+                                        mixOrders: (prev.mixOrders || []).map((x) =>
+                                          x.id === ord.id ? res.order : x
+                                        ),
+                                      }
+                                    : prev
+                                );
+                                showNotice(res.message);
+                              }}
+                              className="rounded border border-studio-black px-3 py-1.5 font-label text-xs hover:bg-studio-black hover:text-white"
+                            >
+                              Mark In Progress
+                            </button>
+                          )}
+                          <label className="inline-flex items-center gap-1.5 rounded bg-emerald-600 text-white px-3.5 py-1.5 font-label text-xs hover:bg-emerald-700 cursor-pointer">
+                            <FileAudio className="w-3.5 h-3.5" />
+                            <span>
+                              {ord.hasMasteredFile ? 'Replace Master' : 'Upload Finished Master'}
+                            </span>
+                            <input
+                              type="file"
+                              accept="audio/*,.wav,.mp3,.flac"
+                              className="hidden"
+                              onChange={async (e) => {
+                                const f = e.target.files?.[0];
+                                e.target.value = '';
+                                if (!f) return;
+                                const note =
+                                  window.prompt(
+                                    `Optional engineer mastering note for "${ord.trackTitle}":`,
+                                    'Mixed & mastered to -9.5 LUFS (-0.5 dBTP) — ready for Spotify, Apple Music & club playback!'
+                                  ) || undefined;
+                                try {
+                                  const res = await api.deliverMixOrderMaster(ord.id, {
+                                    orderStatus: 'mastered_ready',
+                                    engineerNotes: note,
+                                    masterFile: f,
+                                  });
+                                  setData((prev) =>
+                                    prev
+                                      ? {
+                                          ...prev,
+                                          mixOrders: (prev.mixOrders || []).map((x) =>
+                                            x.id === ord.id ? res.order : x
+                                          ),
+                                        }
+                                      : prev
+                                  );
+                                  showNotice(res.message);
+                                } catch (err) {
+                                  showNotice(err instanceof ApiError ? err.message : 'Delivery failed.');
+                                }
+                              }}
+                            />
+                          </label>
+                        </div>
+                      </div>
+                    ))
+                  )}
                 </div>
               </div>
             )}

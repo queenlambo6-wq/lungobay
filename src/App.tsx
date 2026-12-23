@@ -20,6 +20,7 @@ import {
   Ticket,
   FileText,
   Map as MapIcon,
+  Sparkles,
 } from 'lucide-react';
 import {
   AccountPlanDefinition,
@@ -49,6 +50,7 @@ import { audioEngine, downloadTrackWav, RepeatMode } from './utils/audioEngine';
 import { DiscoverView } from './components/DiscoverView';
 import { BeatsStoreView } from './components/BeatsStoreView';
 import { EventsView } from './components/EventsView';
+import { MixMasteringView } from './components/MixMasteringView';
 import { BuyTicketModal } from './components/BuyTicketModal';
 import { SiteMapView, TermsAndPolicyView } from './components/LegalViews';
 import { TopChartSidebar } from './components/TopChartSidebar';
@@ -76,6 +78,7 @@ export default function App() {
     if (
       v === 'beats' ||
       v === 'events' ||
+      v === 'mastering' ||
       v === 'charts' ||
       v === 'library' ||
       v === 'artists' ||
@@ -592,6 +595,11 @@ export default function App() {
       icon: Ticket,
       count: events.length > 0 ? events.length : undefined,
     },
+    {
+      id: 'mastering',
+      label: lang === 'fr' ? 'Mix & Mastering' : 'Mix & Master',
+      icon: Sparkles,
+    },
     { id: 'charts', label: t('navCharts'), icon: TrendingUp },
     {
       id: 'library',
@@ -922,6 +930,16 @@ export default function App() {
                 onEventDeleted={(id) => setEvents((prev) => prev.filter((e) => e.id !== id))}
                 onOpenAuth={() => setAuthModalOpen(true)}
                 onOpenMobileMenu={() => setMobileMenuOpen(true)}
+              />
+            )}
+
+            {view === 'mastering' && (
+              <MixMasteringView
+                user={user}
+                tracks={tracks}
+                fapshiStatus={fapshiStatus}
+                onOpenMobileMenu={() => setMobileMenuOpen(true)}
+                onPauseGlobalPlayer={() => audioEngine.stop()}
               />
             )}
 

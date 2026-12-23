@@ -23,6 +23,9 @@ import type {
   EventTicketPass,
   EventTicketTier,
   Genre,
+  MixMasterOrder,
+  MixOrderStatus,
+  MixServiceTier,
   MoMoNetwork,
   OwnershipProofType,
   OwnershipStatus,
@@ -321,6 +324,32 @@ export function initDatabase(): void {
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
+    CREATE TABLE IF NOT EXISTS mix_orders (
+      id TEXT PRIMARY KEY,
+      user_id TEXT,
+      buyer_token TEXT NOT NULL,
+      artist_name TEXT NOT NULL,
+      artist_email TEXT,
+      track_title TEXT NOT NULL,
+      genre TEXT NOT NULL DEFAULT 'Afropop',
+      bpm INTEGER NOT NULL DEFAULT 110,
+      service_tier TEXT NOT NULL DEFAULT 'two_track_mix',
+      amount_xaf INTEGER NOT NULL DEFAULT 25000,
+      transaction_id TEXT,
+      payment_status TEXT NOT NULL DEFAULT 'UNPAID',
+      order_status TEXT NOT NULL DEFAULT 'submitted',
+      reference_url TEXT,
+      notes TEXT,
+      stems_blob_id TEXT,
+      stems_filename TEXT,
+      stems_size_bytes INTEGER,
+      mastered_blob_id TEXT,
+      mastered_filename TEXT,
+      engineer_notes TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
     CREATE INDEX IF NOT EXISTS idx_tracks_artist ON tracks(artist_id);
     CREATE INDEX IF NOT EXISTS idx_transactions_fapshi ON transactions(fapshi_trans_id);
     CREATE INDEX IF NOT EXISTS idx_transactions_buyer ON transactions(buyer_token);
@@ -335,6 +364,8 @@ export function initDatabase(): void {
     CREATE INDEX IF NOT EXISTS idx_tickets_event ON tickets(event_id);
     CREATE INDEX IF NOT EXISTS idx_tickets_buyer ON tickets(buyer_token);
     CREATE INDEX IF NOT EXISTS idx_tickets_code ON tickets(ticket_code);
+    CREATE INDEX IF NOT EXISTS idx_mix_orders_user ON mix_orders(user_id);
+    CREATE INDEX IF NOT EXISTS idx_mix_orders_buyer ON mix_orders(buyer_token);
   `);
 
   // Safe migrations for existing databases
@@ -1231,6 +1262,72 @@ export interface DbTicketRow {
   created_at: string;
 }
 
+export interface DbMixOrderRow {
+  id: string;
+  user_id: string | null;
+  buyer_token: string;
+  artist_name: string;
+  artist_email: string | null;
+  track_title: string;
+  genre: string;
+  bpm: number;
+  service_tier: string;
+  amount_xaf: number;
+  transaction_id: string | null;
+  payment_status: string;
+  order_status: string;
+  reference_url: string | null;
+  notes: string | null;
+  stems_blob_id: string | null;
+  stems_filename: string | null;
+  stems_size_bytes: number | null;
+  mastered_blob_id: string | null;
+  mastered_filename: string | null;
+  engineer_notes: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+const MIX_TIER_LABELS: Record<MixServiceTier, string> = {
+  master_only: 'Pro Stereo Mastering',
+  two_track_mix: '2-Track Vocal Mix & Master',
+  full_stem_mix: 'Full Multi-Track Stem Mix & Master',
+};
+
+export function mapMixOrderRow(row: DbMixOrderRow): MixMasterOrder {
+  const tier: MixServiceTier =
+    row.service_tier === 'master_only' || row.service_tier === 'full_stem_mix'
+      ? row.service_tier
+      : 'two_track_mix';
+  const status: MixOrderStatus =
+    row.order_status === 'in_progress' || row.order_status === 'mastered_ready'
+      ? row.order_status
+      : 'submitted';
+  return {
+    id: row.id,
+    userId: row.user_id ?? undefined,
+    artistName: row.artist_name,
+    artistEmail: row.artist_email ?? undefined,
+    trackTitle: row.track_title,
+    genre: row.genre,
+    bpm: row.bpm,
+    serviceTier: tier,
+    serviceLabel: MIX_TIER_LABELS[tier],
+    amountXaf: row.amount_xaf,
+    paymentStatus: row.payment_status === 'PAID' ? 'PAID' : 'UNPAID',
+    orderStatus: status,
+    referenceUrl: row.reference_url ?? undefined,
+    notes: row.notes ?? undefined,
+    stemsFilename: row.stems_filename ?? undefined,
+    stemsSizeBytes: row.stems_size_bytes ?? undefined,
+    hasStems: Boolean(row.stems_blob_id),
+    masteredFilename: row.mastered_filename ?? undefined,
+    hasMasteredFile: Boolean(row.mastered_blob_id),
+    engineerNotes: row.engineer_notes ?? undefined,
+    createdAt: formatShortDate(row.created_at),
+  };
+}
+
 export function mapEventRow(row: DbEventRow): ShowEvent {
   const tiers = JSON.parse(row.tiers) as EventTicketTier[];
   const totalSold = tiers.reduce((s, t) => s + (t.sold || 0), 0);
@@ -1658,6 +1755,22 @@ export function settleTransactionIfPaid(
               );
             }
           }
+          db.prepare(`
+            UPDATE users
+            SET wallet_balance = wallet_balance + ?,
+                direct_sales_count = direct_sales_count + 1,
+                direct_sales_revenue = direct_sales_revenue + ?
+            WHERE id = ?
+          `).run(fresh.artist_share, fresh.artist_share, fresh.artist_id);
+        } else if (fresh.item_type === 'mixing') {
+          db.prepare(`
+            UPDATE mix_orders
+            SET payment_status = 'PAID',
+                transaction_id = ?,
+                order_status = CASE WHEN order_status = 'submitted' THEN 'in_progress' ELSE order_status END,
+                updated_at = datetime('now')
+            WHERE id = ?
+          `).run(fresh.id, fresh.item_id);
           db.prepare(`
             UPDATE users
             SET wallet_balance = wallet_balance + ?,
