@@ -6,6 +6,8 @@ import type {
   BeatLicenseTier,
   CatalogItemKind,
   EmailDeliveryRecord,
+  EventTicketPass,
+  EventTicketTier,
   FapshiGatewayStatus,
   Genre,
   MoMoNetwork,
@@ -15,6 +17,7 @@ import type {
   PlatformFeeConfig,
   PurchaseRecord,
   ReleaseEP,
+  ShowEvent,
   Track,
   WithdrawalFeeBreakdown,
 } from '../types';
@@ -70,6 +73,8 @@ export interface BootstrapPayload {
   tracks: Track[];
   featuredEp: ReleaseEP;
   artists: ArtistProfile[];
+  events: ShowEvent[];
+  myTickets: EventTicketPass[];
   purchasedTrackIds: string[];
   likedTrackIds: string[];
   purchases: PurchaseRecord[];
@@ -229,11 +234,13 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  // Fapshi Collections (Songs, Beats, EPs, and Featured/Gold Account Upgrades)
+  // Fapshi Collections (Songs, Beats, EPs, Show Tickets, and Featured/Gold Account Upgrades)
   directPay: (payload: {
-    itemType: 'track' | 'ep' | 'beat' | 'subscription';
+    itemType: 'track' | 'ep' | 'beat' | 'subscription' | 'ticket';
     itemId: string;
     licenseTier?: BeatLicenseTier;
+    ticketTierId?: string;
+    quantity?: number;
     phone: string;
     network: MoMoNetwork;
     email?: string;
@@ -245,15 +252,51 @@ export const api = {
     }),
 
   initiateHostedPay: (payload: {
-    itemType: 'track' | 'ep' | 'beat' | 'subscription';
+    itemType: 'track' | 'ep' | 'beat' | 'subscription' | 'ticket';
     itemId: string;
     licenseTier?: BeatLicenseTier;
+    ticketTierId?: string;
+    quantity?: number;
     email?: string;
+    payerName?: string;
   }) =>
     apiRequest<HostedPayResult>('/api/payments/initiate-pay', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+
+  // Live Shows, Ticketing & Promoter Portal
+  createEvent: (payload: {
+    title: string;
+    lineup: string;
+    venue: string;
+    city: string;
+    eventDate: string;
+    doorsTime: string;
+    genreLabel: string;
+    description: string;
+    tiers: Array<Pick<EventTicketTier, 'id' | 'name' | 'price' | 'capacity' | 'perks'>>;
+    aiCoverBlobId?: string | null;
+  }) =>
+    apiRequest<{ event: ShowEvent }>('/api/events', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteEvent: (eventId: string) =>
+    apiRequest<{ ok: boolean; deletedId: string }>(
+      `/api/events/${encodeURIComponent(eventId)}`,
+      { method: 'DELETE' }
+    ),
+
+  checkInTicket: (ticketCode: string) =>
+    apiRequest<{ ok: boolean; message: string; ticket: EventTicketPass }>(
+      '/api/promoter/check-in',
+      {
+        method: 'POST',
+        body: JSON.stringify({ ticketCode }),
+      }
+    ),
 
   getPaymentStatus: (transactionId: string) =>
     apiRequest<PaymentStatusResult>(`/api/payments/${encodeURIComponent(transactionId)}/status`),

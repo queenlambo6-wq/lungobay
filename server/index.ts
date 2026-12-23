@@ -15,7 +15,9 @@ import {
   createHotDatabaseBackup,
   db,
   DbEmailDeliveryRow,
+  DbEventRow,
   DbPayoutRow,
+  DbTicketRow,
   DbTrackRow,
   DbTransactionRow,
   DbUserRow,
@@ -28,7 +30,9 @@ import {
   initDatabase,
   mapArtistRow,
   mapEmailDeliveryRow,
+  mapEventRow,
   mapPayoutRow,
+  mapTicketRow,
   mapTrackRow,
   mapTransactionToPurchase,
   maskCameroonPhone,
@@ -37,7 +41,7 @@ import {
   updatePlatformFeeConfig,
   verifyPassword,
 } from './db';
-import { AI_COVER_STYLES, AiCoverStyleId, generateAiCoverArt } from './aiCover';
+import { AI_COVER_STYLES, AiCoverStyleId, buildStudioCoverSvg, generateAiCoverArt } from './aiCover';
 import {
   createDirectPay,
   createHostedPay,
@@ -60,7 +64,7 @@ import {
 } from './fees';
 import { syncCatalogRealMediaToDatabase } from './mediaSync';
 import { sendPurchaseDeliveryEmail, verifySignedDownloadToken } from './mailer';
-import type { AccountTier, AuthUser, BeatLicenseTier, Genre, MoMoNetwork } from '../src/types';
+import type { AccountTier, AuthUser, BeatLicenseTier, EventTicketTier, Genre, MoMoNetwork } from '../src/types';
 
 const envLocalPath = path.resolve(process.cwd(), '.env.local');
 if (fs.existsSync(envLocalPath)) {
@@ -529,21 +533,55 @@ async function deliverPurchaseToEmail(tx: DbTransactionRow, recipientEmail: stri
 
 function resolvePurchaseItem(
   params: {
-    itemType: 'track' | 'ep' | 'beat' | 'subscription';
+    itemType: 'track' | 'ep' | 'beat' | 'subscription' | 'ticket';
     itemId: string;
     licenseTier?: BeatLicenseTier;
+    ticketTierId?: string;
+    quantity?: number;
   },
   buyerTier: AccountTier = 'free'
 ): {
-  itemType: 'track' | 'ep' | 'beat' | 'subscription';
+  itemType: 'track' | 'ep' | 'beat' | 'subscription' | 'ticket';
   itemId: string;
   title: string;
   artist: string;
   artistId: string;
   trackIds: string[];
   amount: number;
-  licenseTier: BeatLicenseTier | null;
+  licenseTier: string | null;
 } {
+  if (params.itemType === 'ticket') {
+    const ev = queryOne<DbEventRow>('SELECT * FROM events WHERE id = ?', params.itemId);
+    if (!ev || ev.status === 'cancelled') {
+      throw new FapshiError('Show event not found or cancelled.', 404, 'EVENT_NOT_FOUND');
+    }
+    const tiers = JSON.parse(ev.tiers) as EventTicketTier[];
+    const tier = tiers.find((t) => t.id === params.ticketTierId) || tiers[0];
+    if (!tier) {
+      throw new FapshiError('Selected ticket tier is unavailable.', 400, 'INVALID_TICKET_TIER');
+    }
+    const qty = Math.max(1, Math.min(10, Math.round(Number(params.quantity || 1))));
+    const remaining = Math.max(0, tier.capacity - (tier.sold || 0));
+    if (remaining < qty) {
+      throw new FapshiError(
+        `Only ${remaining} ticket(s) remaining for ${tier.name}.`,
+        409,
+        'TICKETS_SOLD_OUT'
+      );
+    }
+    const gross = tier.price * qty;
+    return {
+      itemType: 'ticket',
+      itemId: ev.id,
+      title: `${ev.title} — ${tier.name} (×${qty})`,
+      artist: ev.promoter_name,
+      artistId: ev.promoter_id,
+      trackIds: [],
+      amount: gross,
+      licenseTier: `${tier.id}:${qty}`,
+    };
+  }
+
   if (params.itemType === 'subscription') {
     if (params.itemId !== 'featured' && params.itemId !== 'gold') {
       throw new FapshiError('Choose Featured or Gold account plan.', 400, 'INVALID_PLAN');
@@ -721,11 +759,28 @@ export function createApiApp() {
       payouts = payoutRows.map(mapPayoutRow);
     }
 
+    const eventRows = queryAll<DbEventRow>(
+      "SELECT * FROM events WHERE status != 'cancelled' ORDER BY featured DESC, event_date ASC"
+    );
+    const eventMap = new Map(eventRows.map((e) => [e.id, e]));
+    const myTicketRows = authed.currentUser
+      ? queryAll<DbTicketRow>(
+          'SELECT * FROM tickets WHERE user_id = ? OR buyer_token = ? ORDER BY created_at DESC',
+          authed.currentUser.id,
+          authed.buyerToken
+        )
+      : queryAll<DbTicketRow>(
+          'SELECT * FROM tickets WHERE buyer_token = ? ORDER BY created_at DESC',
+          authed.buyerToken
+        );
+
     res.json({
       user: authed.currentUser ? toAuthUser(authed.currentUser) : null,
       tracks: trackRows.map(mapTrackRow),
       featuredEp,
       artists: artistRows.map(mapArtistRow),
+      events: eventRows.map(mapEventRow),
+      myTickets: myTicketRows.map((t) => mapTicketRow(t, eventMap.get(t.event_id))),
       purchasedTrackIds,
       likedTrackIds,
       purchases,
@@ -859,7 +914,7 @@ export function createApiApp() {
       }
     }
 
-    const validRoles = ['listener', 'artist', 'producer', 'artist_producer'];
+    const validRoles = ['listener', 'artist', 'producer', 'artist_producer', 'promoter'];
     const safeRole = validRoles.includes(role) ? role : 'artist_producer';
     const userId = `usr_${crypto.randomUUID().slice(0, 10)}`;
     const safeName = name.trim();
@@ -947,7 +1002,7 @@ export function createApiApp() {
       cleanNetwork = momoNetwork;
     }
 
-    const validRoles = ['listener', 'artist', 'producer', 'artist_producer'];
+    const validRoles = ['listener', 'artist', 'producer', 'artist_producer', 'promoter'];
     const nextRole = validRoles.includes(role) ? role : authed.currentUser.role;
     const nextName =
       typeof name === 'string' && name.trim().length >= 2 ? name.trim() : authed.currentUser.name;
@@ -985,7 +1040,7 @@ export function createApiApp() {
   app.post('/api/payments/direct-pay', async (req, res) => {
     const authed = asAuthed(req);
     try {
-      const { itemType, itemId, licenseTier, phone, network, email, payerName } = req.body || {};
+      const { itemType, itemId, licenseTier, ticketTierId, quantity, phone, network, email, payerName } = req.body || {};
       if (itemType === 'subscription' && !authed.currentUser) {
         res.status(401).json({ error: 'Sign in first to upgrade your account to Featured or Gold.' });
         return;
@@ -994,7 +1049,7 @@ export function createApiApp() {
         authed.currentUser?.account_tier === 'gold' || authed.currentUser?.account_tier === 'featured'
           ? (authed.currentUser.account_tier as AccountTier)
           : 'free';
-      const item = resolvePurchaseItem({ itemType, itemId, licenseTier }, buyerTier);
+      const item = resolvePurchaseItem({ itemType, itemId, licenseTier, ticketTierId, quantity }, buyerTier);
 
       const creatorRow = queryOne<DbUserRow>('SELECT * FROM users WHERE id = ?', item.artistId);
       const creatorTier: AccountTier =
@@ -1098,7 +1153,7 @@ export function createApiApp() {
   app.post('/api/payments/initiate-pay', async (req, res) => {
     const authed = asAuthed(req);
     try {
-      const { itemType, itemId, licenseTier, email } = req.body || {};
+      const { itemType, itemId, licenseTier, ticketTierId, quantity, email, payerName } = req.body || {};
       if (itemType === 'subscription' && !authed.currentUser) {
         res.status(401).json({ error: 'Sign in first to upgrade your account to Featured or Gold.' });
         return;
@@ -1107,7 +1162,7 @@ export function createApiApp() {
         authed.currentUser?.account_tier === 'gold' || authed.currentUser?.account_tier === 'featured'
           ? (authed.currentUser.account_tier as AccountTier)
           : 'free';
-      const item = resolvePurchaseItem({ itemType, itemId, licenseTier }, buyerTier);
+      const item = resolvePurchaseItem({ itemType, itemId, licenseTier, ticketTierId, quantity }, buyerTier);
 
       const creatorRow = queryOne<DbUserRow>('SELECT * FROM users WHERE id = ?', item.artistId);
       const creatorTier: AccountTier =
@@ -1150,7 +1205,7 @@ export function createApiApp() {
         authed.currentUser?.id ?? null,
         authed.buyerToken,
         payerEmail ?? null,
-        authed.currentUser?.name ?? null,
+        (typeof payerName === 'string' && payerName.trim()) || authed.currentUser?.name || null,
         null,
         item.itemType,
         item.itemId,
@@ -2352,7 +2407,7 @@ export function createApiApp() {
     }
 
     const body = req.body || {};
-    const validRoles = ['listener', 'artist', 'producer', 'artist_producer'];
+    const validRoles = ['listener', 'artist', 'producer', 'artist_producer', 'promoter'];
     const nextRole = validRoles.includes(body.role) ? body.role : user.role;
     const nextVerified =
       typeof body.verifiedMoMo === 'boolean' ? (body.verifiedMoMo ? 1 : 0) : user.verified_momo;
@@ -2497,6 +2552,281 @@ export function createApiApp() {
     }
   });
 
+  // =========================================================
+  // 8. LIVE SHOWS, TICKETING & PROMOTER PORTAL
+  // =========================================================
+  app.get('/api/events', (_req, res) => {
+    const rows = queryAll<DbEventRow>(
+      "SELECT * FROM events WHERE status != 'cancelled' ORDER BY featured DESC, event_date ASC"
+    );
+    res.json({ events: rows.map(mapEventRow) });
+  });
+
+  app.post('/api/events', (req, res) => {
+    const authed = asAuthed(req);
+    if (!authed.currentUser) {
+      res.status(401).json({ error: 'Sign in as a Show Promoter or Artist to create a live show.' });
+      return;
+    }
+    const user = authed.currentUser;
+    const title = String(req.body?.title || '').trim();
+    const venue = String(req.body?.venue || '').trim();
+    const city = String(req.body?.city || user.city || 'Douala').trim();
+    const lineup = String(req.body?.lineup || user.name).trim();
+    const eventDate = String(req.body?.eventDate || '').trim();
+    const doorsTime = String(req.body?.doorsTime || '19:00').trim();
+    const genreLabel = String(req.body?.genreLabel || 'Live Concert').trim();
+    const description = String(req.body?.description || '').trim();
+
+    if (title.length < 3 || venue.length < 2 || !eventDate) {
+      res.status(400).json({ error: 'Show title, venue, and event date are required.' });
+      return;
+    }
+
+    const rawTiers = Array.isArray(req.body?.tiers) ? req.body.tiers : [];
+    const tiers: EventTicketTier[] = rawTiers
+      .map((t: Partial<EventTicketTier>, idx: number) => ({
+        id: String(t.id || `tier_${idx + 1}`).toLowerCase().replace(/[^a-z0-9_-]/g, ''),
+        name: String(t.name || `Tier ${idx + 1}`).trim(),
+        price: Math.max(500, Math.round(Number(t.price) || 5000)),
+        capacity: Math.max(10, Math.round(Number(t.capacity) || 100)),
+        sold: 0,
+        perks: String(t.perks || 'Standard show entry + QR e-ticket').trim(),
+      }))
+      .filter((t: EventTicketTier) => t.name.length > 0)
+      .slice(0, 5);
+
+    if (tiers.length === 0) {
+      res.status(400).json({ error: 'Add at least one ticket tier (e.g. Regular or VIP).' });
+      return;
+    }
+
+    let coverBlobId: string | null = null;
+    let coverUrl: string | null = null;
+    const reqBlobId = typeof req.body?.aiCoverBlobId === 'string' ? req.body.aiCoverBlobId.trim() : '';
+    if (reqBlobId) {
+      const b = getMediaBlob(reqBlobId);
+      if (b && b.kind === 'cover') {
+        coverBlobId = b.id;
+        coverUrl = `/api/media/${b.id}`;
+      }
+    }
+
+    const eventId = `evt_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+    if (!coverUrl) {
+      const svg = buildStudioCoverSvg(
+        { title, artist: lineup.split('·')[0].trim(), genre: genreLabel, city, style: 'douala_neon', includeText: true },
+        'douala_neon',
+        crypto.randomInt(1000, 999999)
+      );
+      const saved = saveMediaBlob({
+        kind: 'cover',
+        filename: `${eventId}-poster.svg`,
+        mimeType: 'image/svg+xml',
+        buffer: svg,
+      });
+      coverBlobId = saved.id;
+      coverUrl = `/api/media/${saved.id}`;
+    }
+
+    if (user.role === 'listener') {
+      db.prepare("UPDATE users SET role = 'promoter' WHERE id = ?").run(user.id);
+    }
+
+    db.prepare(`
+      INSERT INTO events (
+        id, promoter_id, promoter_name, title, lineup, venue, city, event_date, doors_time,
+        genre_label, description, cover, cover_blob_id, tiers, status, featured
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'published', ?)
+    `).run(
+      eventId,
+      user.id,
+      user.name,
+      title,
+      lineup,
+      venue,
+      city,
+      eventDate,
+      doorsTime,
+      genreLabel,
+      description || `Live show hosted by ${user.name} at ${venue}, ${city}.`,
+      coverUrl,
+      coverBlobId,
+      JSON.stringify(tiers),
+      user.account_tier === 'gold' || user.is_admin === 1 ? 1 : 0
+    );
+
+    const created = queryOne<DbEventRow>('SELECT * FROM events WHERE id = ?', eventId)!;
+    res.status(201).json({ event: mapEventRow(created) });
+  });
+
+  app.delete('/api/events/:id', (req, res) => {
+    const authed = asAuthed(req);
+    if (!authed.currentUser) {
+      res.status(401).json({ error: 'Sign in required.' });
+      return;
+    }
+    const ev = queryOne<DbEventRow>('SELECT * FROM events WHERE id = ?', req.params.id);
+    if (!ev) {
+      res.status(404).json({ error: 'Show not found.' });
+      return;
+    }
+    if (ev.promoter_id !== authed.currentUser.id && authed.currentUser.is_admin !== 1) {
+      res.status(403).json({ error: 'Only the show promoter or Admin can remove this event.' });
+      return;
+    }
+    db.prepare('DELETE FROM events WHERE id = ?').run(ev.id);
+    res.json({ ok: true, deletedId: ev.id });
+  });
+
+  // Promoter Gate Scanner & Ticket Verification Check-In
+  app.post('/api/promoter/check-in', (req, res) => {
+    const authed = asAuthed(req);
+    if (!authed.currentUser) {
+      res.status(401).json({ error: 'Sign in as a Show Promoter or Admin to scan tickets.' });
+      return;
+    }
+    const code = String(req.body?.ticketCode || '').trim().toUpperCase();
+    if (!code) {
+      res.status(400).json({ error: 'Enter a ticket code (e.g. LB-TIX-A1B2C3).' });
+      return;
+    }
+    const ticket = queryOne<DbTicketRow>('SELECT * FROM tickets WHERE upper(ticket_code) = ?', code);
+    if (!ticket) {
+      res.status(404).json({ error: `Ticket code "${code}" is invalid or not found.`, code: 'TICKET_NOT_FOUND' });
+      return;
+    }
+    const ev = queryOne<DbEventRow>('SELECT * FROM events WHERE id = ?', ticket.event_id);
+    if (ev && ev.promoter_id !== authed.currentUser.id && authed.currentUser.is_admin !== 1) {
+      res.status(403).json({ error: 'This ticket belongs to another promoter’s event.' });
+      return;
+    }
+    if (ticket.checked_in === 1) {
+      res.status(409).json({
+        error: `Ticket ${ticket.ticket_code} was ALREADY checked in at ${ticket.checked_in_at || 'earlier'}.`,
+        code: 'ALREADY_CHECKED_IN',
+        ticket: mapTicketRow(ticket, ev),
+      });
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    db.prepare('UPDATE tickets SET checked_in = 1, checked_in_at = ? WHERE id = ?').run(nowIso, ticket.id);
+    const updated = queryOne<DbTicketRow>('SELECT * FROM tickets WHERE id = ?', ticket.id)!;
+    res.json({
+      ok: true,
+      message: `Valid Ticket! Checked in ${updated.buyer_name} (${updated.tier_name} ×${updated.quantity}).`,
+      ticket: mapTicketRow(updated, ev),
+    });
+  });
+
+  // Printable / Downloadable Official Lungobay E-Ticket Pass
+  app.get('/api/tickets/:id/pass', (req, res) => {
+    const authed = asAuthed(req);
+    const ticket = queryOne<DbTicketRow>(
+      'SELECT * FROM tickets WHERE id = ? OR upper(ticket_code) = ?',
+      req.params.id,
+      req.params.id.toUpperCase()
+    );
+    if (!ticket) {
+      res.status(404).send('Ticket pass not found.');
+      return;
+    }
+    const ev = queryOne<DbEventRow>('SELECT * FROM events WHERE id = ?', ticket.event_id);
+    const canView =
+      ticket.buyer_token === authed.buyerToken ||
+      (authed.currentUser &&
+        (ticket.user_id === authed.currentUser.id ||
+          ev?.promoter_id === authed.currentUser.id ||
+          authed.currentUser.is_admin === 1));
+    if (!canView) {
+      res.status(403).send('Unauthorized ticket pass download.');
+      return;
+    }
+
+    const html = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Lungobay E-Ticket · ${ticket.ticket_code}</title>
+<style>
+  body { font-family: system-ui, -apple-system, sans-serif; background: #0b0b0d; color: #fff; display:flex; align-items:center; justify-content:center; min-height:100vh; margin:0; padding:24px; }
+  .pass { width:100%; max-width:460px; background:#141418; border:1px solid #2b2b33; border-radius:16px; overflow:hidden; box-shadow:0 24px 60px rgba(0,0,0,.55); }
+  .top { background:#c8102e; padding:18px 24px; display:flex; justify-content:space-between; align-items:center; }
+  .body { padding:24px; display:flex; flex-direction:column; gap:14px; }
+  .label { font-size:11px; text-transform:uppercase; letter-spacing:1.5px; color:#a1a1aa; }
+  .val { font-size:16px; font-weight:700; margin-top:2px; }
+  .code { background:#0b0b0d; border:1px dashed #c8102e; border-radius:10px; padding:16px; text-align:center; font-family:monospace; font-size:24px; letter-spacing:3px; color:#fff; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+</style></head>
+<body>
+  <div class="pass">
+    <div class="top"><strong>LUNGOBAY LIVE PASS</strong><span style="font-family:monospace;font-size:12px;">VERIFIED FAPSHI MOMO</span></div>
+    <div class="body">
+      <div><div class="label">Show / Event</div><div class="val">${ev?.title || 'Lungobay Live Show'}</div></div>
+      <div class="grid">
+        <div><div class="label">Venue</div><div class="val">${ev?.venue || 'Venue'}</div></div>
+        <div><div class="label">City</div><div class="val">${ev?.city || 'Cameroon'}</div></div>
+        <div><div class="label">Date & Doors</div><div class="val">${ev?.event_date || ''} · ${ev?.doors_time || '19:00'}</div></div>
+        <div><div class="label">Pass Tier</div><div class="val">${ticket.tier_name} (×${ticket.quantity})</div></div>
+        <div><div class="label">Attendee</div><div class="val">${ticket.buyer_name}</div></div>
+        <div><div class="label">Total Paid</div><div class="val">${ticket.total_amount.toLocaleString('en-US')} XAF</div></div>
+      </div>
+      <div class="code">${ticket.ticket_code}</div>
+      <div style="font-size:12px;color:#a1a1aa;text-align:center;">Present this code at the venue gate for instant Lungobay Promoter Check-In.</div>
+    </div>
+  </div>
+</body></html>`;
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Content-Disposition', `inline; filename="lungobay-ticket-${ticket.ticket_code}.html"`);
+    res.send(html);
+  });
+
+  // =========================================================
+  // 9. DYNAMIC SEO SITEMAP.XML & ROBOTS.TXT
+  // =========================================================
+  app.get('/robots.txt', (req, res) => {
+    const origin = `${req.protocol}://${req.get('host')}`;
+    res.type('text/plain').send(
+      `User-agent: *\nAllow: /\nDisallow: /api/admin/\nSitemap: ${origin}/sitemap.xml\n`
+    );
+  });
+
+  app.get('/sitemap.xml', (req, res) => {
+    const origin = `${req.protocol}://${req.get('host')}`;
+    const nowDate = new Date().toISOString().slice(0, 10);
+    const staticViews = [
+      { loc: `${origin}/`, priority: '1.0', freq: 'daily' },
+      { loc: `${origin}/?view=beats`, priority: '0.9', freq: 'daily' },
+      { loc: `${origin}/?view=events`, priority: '0.9', freq: 'daily' },
+      { loc: `${origin}/?view=charts`, priority: '0.8', freq: 'daily' },
+      { loc: `${origin}/?view=artists`, priority: '0.8', freq: 'weekly' },
+      { loc: `${origin}/?view=library`, priority: '0.6', freq: 'weekly' },
+      { loc: `${origin}/?view=studio`, priority: '0.7', freq: 'weekly' },
+      { loc: `${origin}/?view=legal`, priority: '0.5', freq: 'monthly' },
+      { loc: `${origin}/?view=sitemap`, priority: '0.5', freq: 'weekly' },
+    ];
+    const events = queryAll<DbEventRow>("SELECT id FROM events WHERE status != 'cancelled'");
+    const eventUrls = events.map((ev) => ({
+      loc: `${origin}/?view=events&amp;event=${encodeURIComponent(ev.id)}`,
+      priority: '0.8',
+      freq: 'daily',
+    }));
+
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+${[...staticViews, ...eventUrls]
+  .map(
+    (u) => `  <url>
+    <loc>${u.loc}</loc>
+    <lastmod>${nowDate}</lastmod>
+    <changefreq>${u.freq}</changefreq>
+    <priority>${u.priority}</priority>
+  </url>`
+  )
+  .join('\n')}
+</urlset>`;
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    res.send(xml);
+  });
+
   return app;
 }
 
@@ -2521,6 +2851,281 @@ export async function createApp() {
     });
     app.use(vite.middlewares);
   }
+
+  // =========================================================
+  // 8. LIVE SHOWS, TICKETING & PROMOTER PORTAL
+  // =========================================================
+  app.get('/api/events', (_req, res) => {
+    const rows = queryAll<DbEventRow>(
+      "SELECT * FROM events WHERE status != 'cancelled' ORDER BY featured DESC, event_date ASC"
+    );
+    res.json({ events: rows.map(mapEventRow) });
+  });
+
+  app.post('/api/events', (req, res) => {
+    const authed = asAuthed(req);
+    if (!authed.currentUser) {
+      res.status(401).json({ error: 'Sign in as a Show Promoter or Artist to create a live show.' });
+      return;
+    }
+    const user = authed.currentUser;
+    const title = String(req.body?.title || '').trim();
+    const venue = String(req.body?.venue || '').trim();
+    const city = String(req.body?.city || user.city || 'Douala').trim();
+    const lineup = String(req.body?.lineup || user.name).trim();
+    const eventDate = String(req.body?.eventDate || '').trim();
+    const doorsTime = String(req.body?.doorsTime || '19:00').trim();
+    const genreLabel = String(req.body?.genreLabel || 'Live Concert').trim();
+    const description = String(req.body?.description || '').trim();
+
+    if (title.length < 3 || venue.length < 2 || !eventDate) {
+      res.status(400).json({ error: 'Show title, venue, and event date are required.' });
+      return;
+    }
+
+    const rawTiers = Array.isArray(req.body?.tiers) ? req.body.tiers : [];
+    const tiers: EventTicketTier[] = rawTiers
+      .map((t: Partial<EventTicketTier>, idx: number) => ({
+        id: String(t.id || `tier_${idx + 1}`).toLowerCase().replace(/[^a-z0-9_-]/g, ''),
+        name: String(t.name || `Tier ${idx + 1}`).trim(),
+        price: Math.max(500, Math.round(Number(t.price) || 5000)),
+        capacity: Math.max(10, Math.round(Number(t.capacity) || 100)),
+        sold: 0,
+        perks: String(t.perks || 'Standard show entry + QR e-ticket').trim(),
+      }))
+      .filter((t: EventTicketTier) => t.name.length > 0)
+      .slice(0, 5);
+
+    if (tiers.length === 0) {
+      res.status(400).json({ error: 'Add at least one ticket tier (e.g. Regular or VIP).' });
+      return;
+    }
+
+    let coverBlobId: string | null = null;
+    let coverUrl: string | null = null;
+    const reqBlobId = typeof req.body?.aiCoverBlobId === 'string' ? req.body.aiCoverBlobId.trim() : '';
+    if (reqBlobId) {
+      const b = getMediaBlob(reqBlobId);
+      if (b && b.kind === 'cover') {
+        coverBlobId = b.id;
+        coverUrl = `/api/media/${b.id}`;
+      }
+    }
+
+    const eventId = `evt_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+    if (!coverUrl) {
+      const svg = buildStudioCoverSvg(
+        { title, artist: lineup.split('·')[0].trim(), genre: genreLabel, city, style: 'douala_neon', includeText: true },
+        'douala_neon',
+        crypto.randomInt(1000, 999999)
+      );
+      const saved = saveMediaBlob({
+        kind: 'cover',
+        filename: `${eventId}-poster.svg`,
+        mimeType: 'image/svg+xml',
+        buffer: svg,
+      });
+      coverBlobId = saved.id;
+      coverUrl = `/api/media/${saved.id}`;
+    }
+
+    if (user.role === 'listener') {
+      db.prepare("UPDATE users SET role = 'promoter' WHERE id = ?").run(user.id);
+    }
+
+    db.prepare(`
+      INSERT INTO events (
+        id, promoter_id, promoter_name, title, lineup, venue, city, event_date, doors_time,
+        genre_label, description, cover, cover_blob_id, tiers, status, featured
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'published', ?)
+    `).run(
+      eventId,
+      user.id,
+      user.name,
+      title,
+      lineup,
+      venue,
+      city,
+      eventDate,
+      doorsTime,
+      genreLabel,
+      description || `Live show hosted by ${user.name} at ${venue}, ${city}.`,
+      coverUrl,
+      coverBlobId,
+      JSON.stringify(tiers),
+      user.account_tier === 'gold' || user.is_admin === 1 ? 1 : 0
+    );
+
+    const created = queryOne<DbEventRow>('SELECT * FROM events WHERE id = ?', eventId)!;
+    res.status(201).json({ event: mapEventRow(created) });
+  });
+
+  app.delete('/api/events/:id', (req, res) => {
+    const authed = asAuthed(req);
+    if (!authed.currentUser) {
+      res.status(401).json({ error: 'Sign in required.' });
+      return;
+    }
+    const ev = queryOne<DbEventRow>('SELECT * FROM events WHERE id = ?', req.params.id);
+    if (!ev) {
+      res.status(404).json({ error: 'Show not found.' });
+      return;
+    }
+    if (ev.promoter_id !== authed.currentUser.id && authed.currentUser.is_admin !== 1) {
+      res.status(403).json({ error: 'Only the show promoter or Admin can remove this event.' });
+      return;
+    }
+    db.prepare('DELETE FROM events WHERE id = ?').run(ev.id);
+    res.json({ ok: true, deletedId: ev.id });
+  });
+
+  // Promoter Gate Scanner & Ticket Verification Check-In
+  app.post('/api/promoter/check-in', (req, res) => {
+    const authed = asAuthed(req);
+    if (!authed.currentUser) {
+      res.status(401).json({ error: 'Sign in as a Show Promoter or Admin to scan tickets.' });
+      return;
+    }
+    const code = String(req.body?.ticketCode || '').trim().toUpperCase();
+    if (!code) {
+      res.status(400).json({ error: 'Enter a ticket code (e.g. LB-TIX-A1B2C3).' });
+      return;
+    }
+    const ticket = queryOne<DbTicketRow>('SELECT * FROM tickets WHERE upper(ticket_code) = ?', code);
+    if (!ticket) {
+      res.status(404).json({ error: `Ticket code "${code}" is invalid or not found.`, code: 'TICKET_NOT_FOUND' });
+      return;
+    }
+    const ev = queryOne<DbEventRow>('SELECT * FROM events WHERE id = ?', ticket.event_id);
+    if (ev && ev.promoter_id !== authed.currentUser.id && authed.currentUser.is_admin !== 1) {
+      res.status(403).json({ error: 'This ticket belongs to another promoter’s event.' });
+      return;
+    }
+    if (ticket.checked_in === 1) {
+      res.status(409).json({
+        error: `Ticket ${ticket.ticket_code} was ALREADY checked in at ${ticket.checked_in_at || 'earlier'}.`,
+        code: 'ALREADY_CHECKED_IN',
+        ticket: mapTicketRow(ticket, ev),
+      });
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    db.prepare('UPDATE tickets SET checked_in = 1, checked_in_at = ? WHERE id = ?').run(nowIso, ticket.id);
+    const updated = queryOne<DbTicketRow>('SELECT * FROM tickets WHERE id = ?', ticket.id)!;
+    res.json({
+      ok: true,
+      message: `Valid Ticket! Checked in ${updated.buyer_name} (${updated.tier_name} ×${updated.quantity}).`,
+      ticket: mapTicketRow(updated, ev),
+    });
+  });
+
+  // Printable / Downloadable Official Lungobay E-Ticket Pass
+  app.get('/api/tickets/:id/pass', (req, res) => {
+    const authed = asAuthed(req);
+    const ticket = queryOne<DbTicketRow>(
+      'SELECT * FROM tickets WHERE id = ? OR upper(ticket_code) = ?',
+      req.params.id,
+      req.params.id.toUpperCase()
+    );
+    if (!ticket) {
+      res.status(404).send('Ticket pass not found.');
+      return;
+    }
+    const ev = queryOne<DbEventRow>('SELECT * FROM events WHERE id = ?', ticket.event_id);
+    const canView =
+      ticket.buyer_token === authed.buyerToken ||
+      (authed.currentUser &&
+        (ticket.user_id === authed.currentUser.id ||
+          ev?.promoter_id === authed.currentUser.id ||
+          authed.currentUser.is_admin === 1));
+    if (!canView) {
+      res.status(403).send('Unauthorized ticket pass download.');
+      return;
+    }
+
+    const html = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Lungobay E-Ticket · ${ticket.ticket_code}</title>
+<style>
+  body { font-family: system-ui, -apple-system, sans-serif; background: #0b0b0d; color: #fff; display:flex; align-items:center; justify-content:center; min-height:100vh; margin:0; padding:24px; }
+  .pass { width:100%; max-width:460px; background:#141418; border:1px solid #2b2b33; border-radius:16px; overflow:hidden; box-shadow:0 24px 60px rgba(0,0,0,.55); }
+  .top { background:#c8102e; padding:18px 24px; display:flex; justify-content:space-between; align-items:center; }
+  .body { padding:24px; display:flex; flex-direction:column; gap:14px; }
+  .label { font-size:11px; text-transform:uppercase; letter-spacing:1.5px; color:#a1a1aa; }
+  .val { font-size:16px; font-weight:700; margin-top:2px; }
+  .code { background:#0b0b0d; border:1px dashed #c8102e; border-radius:10px; padding:16px; text-align:center; font-family:monospace; font-size:24px; letter-spacing:3px; color:#fff; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+</style></head>
+<body>
+  <div class="pass">
+    <div class="top"><strong>LUNGOBAY LIVE PASS</strong><span style="font-family:monospace;font-size:12px;">VERIFIED FAPSHI MOMO</span></div>
+    <div class="body">
+      <div><div class="label">Show / Event</div><div class="val">${ev?.title || 'Lungobay Live Show'}</div></div>
+      <div class="grid">
+        <div><div class="label">Venue</div><div class="val">${ev?.venue || 'Venue'}</div></div>
+        <div><div class="label">City</div><div class="val">${ev?.city || 'Cameroon'}</div></div>
+        <div><div class="label">Date & Doors</div><div class="val">${ev?.event_date || ''} · ${ev?.doors_time || '19:00'}</div></div>
+        <div><div class="label">Pass Tier</div><div class="val">${ticket.tier_name} (×${ticket.quantity})</div></div>
+        <div><div class="label">Attendee</div><div class="val">${ticket.buyer_name}</div></div>
+        <div><div class="label">Total Paid</div><div class="val">${ticket.total_amount.toLocaleString('en-US')} XAF</div></div>
+      </div>
+      <div class="code">${ticket.ticket_code}</div>
+      <div style="font-size:12px;color:#a1a1aa;text-align:center;">Present this code at the venue gate for instant Lungobay Promoter Check-In.</div>
+    </div>
+  </div>
+</body></html>`;
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Content-Disposition', `inline; filename="lungobay-ticket-${ticket.ticket_code}.html"`);
+    res.send(html);
+  });
+
+  // =========================================================
+  // 9. DYNAMIC SEO SITEMAP.XML & ROBOTS.TXT
+  // =========================================================
+  app.get('/robots.txt', (req, res) => {
+    const origin = `${req.protocol}://${req.get('host')}`;
+    res.type('text/plain').send(
+      `User-agent: *\nAllow: /\nDisallow: /api/admin/\nSitemap: ${origin}/sitemap.xml\n`
+    );
+  });
+
+  app.get('/sitemap.xml', (req, res) => {
+    const origin = `${req.protocol}://${req.get('host')}`;
+    const nowDate = new Date().toISOString().slice(0, 10);
+    const staticViews = [
+      { loc: `${origin}/`, priority: '1.0', freq: 'daily' },
+      { loc: `${origin}/?view=beats`, priority: '0.9', freq: 'daily' },
+      { loc: `${origin}/?view=events`, priority: '0.9', freq: 'daily' },
+      { loc: `${origin}/?view=charts`, priority: '0.8', freq: 'daily' },
+      { loc: `${origin}/?view=artists`, priority: '0.8', freq: 'weekly' },
+      { loc: `${origin}/?view=library`, priority: '0.6', freq: 'weekly' },
+      { loc: `${origin}/?view=studio`, priority: '0.7', freq: 'weekly' },
+      { loc: `${origin}/?view=legal`, priority: '0.5', freq: 'monthly' },
+      { loc: `${origin}/?view=sitemap`, priority: '0.5', freq: 'weekly' },
+    ];
+    const events = queryAll<DbEventRow>("SELECT id FROM events WHERE status != 'cancelled'");
+    const eventUrls = events.map((ev) => ({
+      loc: `${origin}/?view=events&amp;event=${encodeURIComponent(ev.id)}`,
+      priority: '0.8',
+      freq: 'daily',
+    }));
+
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+${[...staticViews, ...eventUrls]
+  .map(
+    (u) => `  <url>
+    <loc>${u.loc}</loc>
+    <lastmod>${nowDate}</lastmod>
+    <changefreq>${u.freq}</changefreq>
+    <priority>${u.priority}</priority>
+  </url>`
+  )
+  .join('\n')}
+</urlset>`;
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    res.send(xml);
+  });
 
   return app;
 }

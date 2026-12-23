@@ -168,9 +168,10 @@ export function AuthModal({
                     onChange={(e) => setRole(e.target.value as AuthUser['role'])}
                     className="rounded-md border border-light-outline-variant bg-white px-3 py-2.5 font-body text-body-md text-light-on-surface"
                   >
-                    <option value="artist_producer">Artist & Producer</option>
+                    <option value="artist_producer">Artist &amp; Producer</option>
                     <option value="artist">Artist</option>
                     <option value="producer">Producer / Beatmaker</option>
+                    <option value="promoter">Show Promoter / Event Host</option>
                     <option value="listener">Listener / Fan</option>
                   </select>
                 </div>
@@ -317,10 +318,13 @@ export function AuthModal({
             <button
               type="button"
               disabled={busy}
-              onClick={() => void handleQuickDemoLogin('locko@lungobay.cm', 'lungobay2026')}
-              className="rounded-md bg-light-surface-container-low border border-light-outline-variant text-light-on-surface px-3 py-2 font-label text-xs hover:border-studio-black transition-colors disabled:opacity-60"
+              onClick={() => void handleQuickDemoLogin('promoter@lungobay.cm', 'lungobay2026')}
+              className="rounded-md bg-light-surface-container-low border border-light-outline-variant text-light-on-surface px-3 py-2 text-left hover:border-studio-black transition-colors disabled:opacity-60 flex flex-col gap-0.5"
             >
-              Locko Studio
+              <span className="font-label text-xs">Show Promoter</span>
+              <span className="font-mono text-[10px] text-light-on-surface-variant truncate">
+                promoter@lungobay.cm
+              </span>
             </button>
           </div>
         </div>

@@ -652,6 +652,22 @@ export function AdminPanelView({
                     </div>
                     <div className="flex flex-col gap-1">
                       <label className="font-label text-label-sm text-light-on-surface-variant">
+                        Show Tickets Platform Profit Commission (%)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.5"
+                        min={0}
+                        max={50}
+                        value={feeForm.ticketPlatformProfitPct ?? 8}
+                        onChange={(e) =>
+                          setFeeForm({ ...feeForm, ticketPlatformProfitPct: Number(e.target.value) })
+                        }
+                        className="rounded-md border border-light-outline-variant px-3 py-2 font-mono text-mono-md"
+                      />
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      <label className="font-label text-label-sm text-light-on-surface-variant">
                         Fapshi Collection Fee (%)
                       </label>
                       <input
@@ -895,6 +911,7 @@ export function AdminPanelView({
                             <option value="artist">Artist</option>
                             <option value="producer">Producer</option>
                             <option value="artist_producer">Artist &amp; Producer</option>
+                            <option value="promoter">Show Promoter</option>
                           </select>
                         </td>
                         <td className="py-3 px-4">

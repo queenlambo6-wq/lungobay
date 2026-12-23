@@ -3,12 +3,15 @@ export type Genre = 'afropop' | 'makossa' | 'bikutsi' | 'mbole' | 'hiphop';
 export type AppView =
   | 'discover'
   | 'beats'
+  | 'events'
   | 'charts'
   | 'library'
   | 'artists'
   | 'checkout'
   | 'studio'
-  | 'admin';
+  | 'admin'
+  | 'legal'
+  | 'sitemap';
 
 export type StudioTab = 'overview' | 'catalog' | 'upload' | 'payouts';
 
@@ -53,6 +56,7 @@ export interface PlatformFeeConfig {
   fapshiCollectionFeePct: number; // e.g. 3.0% (Fapshi standard collection fee)
   songPlatformProfitPct: number; // e.g. 7.0% Lungobay net profit on songs/EPs
   beatPlatformProfitPct: number; // e.g. 12.0% Lungobay net profit on producer beats
+  ticketPlatformProfitPct: number; // e.g. 8.0% Lungobay net profit on live show tickets
   fapshiPayoutFeePct: number; // e.g. 0.0% (Fapshi payout API fee)
   mtnMomoFeePct: number; // e.g. 1.5% MTN MoMo withdrawal/cashout fee
   orangeMomoFeePct: number; // e.g. 1.5% Orange Money withdrawal/cashout fee
@@ -165,7 +169,7 @@ export interface AuthUser {
   id: string;
   email: string;
   name: string;
-  role: 'listener' | 'artist' | 'producer' | 'artist_producer';
+  role: 'listener' | 'artist' | 'producer' | 'artist_producer' | 'promoter';
   isAdmin: boolean;
   accountTier: AccountTier;
   tierExpiresAt?: string;
@@ -203,7 +207,7 @@ export interface PayoutRecord {
 export interface PurchaseRecord {
   id: string;
   itemId: string;
-  itemType: 'track' | 'ep' | 'beat' | 'subscription';
+  itemType: 'track' | 'ep' | 'beat' | 'subscription' | 'ticket';
   licenseTier?: BeatLicenseTier;
   title: string;
   artist: string;
@@ -254,4 +258,58 @@ export interface FapshiGatewayStatus {
     orangeSuccess: string;
     orangeFail: string;
   };
+}
+
+export interface EventTicketTier {
+  id: string;
+  name: string;
+  price: number; // XAF
+  capacity: number;
+  sold: number;
+  perks: string;
+}
+
+export interface ShowEvent {
+  id: string;
+  promoterId: string;
+  promoterName: string;
+  title: string;
+  lineup: string;
+  venue: string;
+  city: string;
+  eventDate: string; // e.g. 2026-12-28
+  doorsTime: string; // e.g. 19:00
+  genreLabel: string;
+  description: string;
+  cover?: string;
+  tiers: EventTicketTier[];
+  status: 'published' | 'sold_out' | 'cancelled';
+  featured: boolean;
+  totalSold: number;
+  totalCapacity: number;
+  minPrice: number;
+}
+
+export interface EventTicketPass {
+  id: string;
+  ticketCode: string;
+  eventId: string;
+  eventTitle: string;
+  eventVenue: string;
+  eventCity: string;
+  eventDate: string;
+  doorsTime: string;
+  eventCover?: string;
+  transactionId: string;
+  buyerName: string;
+  buyerEmail?: string;
+  buyerPhone?: string;
+  tierId: string;
+  tierName: string;
+  quantity: number;
+  unitPrice: number;
+  totalAmount: number;
+  checkedIn: boolean;
+  checkedInAt?: string;
+  createdAt: string;
 }

@@ -17,6 +17,9 @@ import {
   Smartphone,
   Shield,
   Crown,
+  Ticket,
+  FileText,
+  Map as MapIcon,
 } from 'lucide-react';
 import {
   AccountPlanDefinition,
@@ -24,12 +27,14 @@ import {
   ArtistProfile,
   AuthUser,
   CatalogItemKind,
+  EventTicketPass,
   FapshiGatewayStatus,
   Genre,
   PayoutRecord,
   PlatformFeeConfig,
   PurchaseRecord,
   ReleaseEP,
+  ShowEvent,
   StudioTab,
   Track,
 } from './types';
@@ -43,6 +48,9 @@ import {
 import { audioEngine, downloadTrackWav, RepeatMode } from './utils/audioEngine';
 import { DiscoverView } from './components/DiscoverView';
 import { BeatsStoreView } from './components/BeatsStoreView';
+import { EventsView } from './components/EventsView';
+import { BuyTicketModal } from './components/BuyTicketModal';
+import { SiteMapView, TermsAndPolicyView } from './components/LegalViews';
 import { TopChartSidebar } from './components/TopChartSidebar';
 import { PlayerDock } from './components/PlayerDock';
 import { NowPlayingOverlay } from './components/NowPlayingOverlay';
@@ -67,11 +75,14 @@ export default function App() {
     const v = new URLSearchParams(window.location.search).get('view');
     if (
       v === 'beats' ||
+      v === 'events' ||
       v === 'charts' ||
       v === 'library' ||
       v === 'artists' ||
       v === 'studio' ||
-      v === 'admin'
+      v === 'admin' ||
+      v === 'legal' ||
+      v === 'sitemap'
     ) {
       return v;
     }
@@ -86,6 +97,9 @@ export default function App() {
   const [tracks, setTracks] = useState<Track[]>(INITIAL_TRACKS);
   const [featuredEp, setFeaturedEp] = useState<ReleaseEP>(FEATURED_EP);
   const [artists, setArtists] = useState<ArtistProfile[]>(INITIAL_ARTISTS);
+  const [events, setEvents] = useState<ShowEvent[]>([]);
+  const [myTickets, setMyTickets] = useState<EventTicketPass[]>([]);
+  const [buyTicketEvent, setBuyTicketEvent] = useState<ShowEvent | null>(null);
   const [purchasedList, setPurchasedList] = useState<string[]>([]);
   const [likedList, setLikedList] = useState<string[]>([]);
   const [purchases, setPurchases] = useState<PurchaseRecord[]>([]);
@@ -155,6 +169,8 @@ export default function App() {
       if (data.tracks.length > 0) setTracks(data.tracks);
       if (data.featuredEp) setFeaturedEp(data.featuredEp);
       if (data.artists.length > 0) setArtists(data.artists);
+      if (Array.isArray(data.events)) setEvents(data.events);
+      if (Array.isArray(data.myTickets)) setMyTickets(data.myTickets);
       setPurchasedList(data.purchasedTrackIds);
       if (Array.isArray(data.likedTrackIds)) setLikedList(data.likedTrackIds);
       setPurchases(data.purchases);
@@ -569,6 +585,12 @@ export default function App() {
   const navItems: { id: AppView; label: string; icon: typeof Compass; count?: number }[] = [
     { id: 'discover', label: t('navDiscover'), icon: Compass },
     { id: 'beats', label: t('navBeats'), icon: Sliders, count: beats.length },
+    {
+      id: 'events',
+      label: lang === 'fr' ? 'Billets Shows' : 'Show Tickets',
+      icon: Ticket,
+      count: events.length > 0 ? events.length : undefined,
+    },
     { id: 'charts', label: t('navCharts'), icon: TrendingUp },
     {
       id: 'library',
@@ -748,6 +770,26 @@ export default function App() {
           </span>
           <ArrowRight className="w-3.5 h-3.5" />
         </button>
+
+        {/* Legal Terms, Privacy Policy & Site Map Links */}
+        <div className="flex items-center justify-between gap-2 pt-2 border-t border-studio-border text-[11px] font-label text-studio-muted">
+          <button
+            type="button"
+            onClick={() => navigate('legal')}
+            className="inline-flex items-center gap-1 hover:text-white transition-colors"
+          >
+            <FileText className="w-3.5 h-3.5 text-studio-red" />
+            <span>Terms &amp; Policy</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate('sitemap')}
+            className="inline-flex items-center gap-1 hover:text-white transition-colors"
+          >
+            <MapIcon className="w-3.5 h-3.5 text-studio-red" />
+            <span>Site Map</span>
+          </button>
+        </div>
       </div>
     </div>
   );
@@ -865,6 +907,39 @@ export default function App() {
                 onAddToQueue={handleAddToQueue}
                 onLicenseBeat={(beat) => setBuyModalTrack(beat)}
                 onOpenStudioUpload={() => openStudio('upload', 'beat')}
+                onOpenMobileMenu={() => setMobileMenuOpen(true)}
+              />
+            )}
+
+            {view === 'events' && (
+              <EventsView
+                user={user}
+                events={events}
+                myTickets={myTickets}
+                onBuyTickets={(ev) => setBuyTicketEvent(ev)}
+                onEventCreated={(ev) => setEvents((prev) => [ev, ...prev])}
+                onEventDeleted={(id) => setEvents((prev) => prev.filter((e) => e.id !== id))}
+                onOpenAuth={() => setAuthModalOpen(true)}
+                onOpenMobileMenu={() => setMobileMenuOpen(true)}
+              />
+            )}
+
+            {view === 'legal' && (
+              <TermsAndPolicyView
+                feeConfig={feeConfig}
+                onNavigate={navigate}
+                onOpenMobileMenu={() => setMobileMenuOpen(true)}
+              />
+            )}
+
+            {view === 'sitemap' && (
+              <SiteMapView
+                artists={artists}
+                events={events}
+                trackCount={tracks.length}
+                onNavigate={navigate}
+                onOpenStudio={() => openStudio('overview', 'song')}
+                onOpenPlans={() => setPlansModalOpen(true)}
                 onOpenMobileMenu={() => setMobileMenuOpen(true)}
               />
             )}
@@ -987,6 +1062,16 @@ export default function App() {
         onClearQueue={() => setQueueTrackIds([])}
         onBuy={(track) => setBuyModalTrack(track)}
         onDownload={downloadTrackWav}
+      />
+
+      {/* Real Fapshi MoMo Show Ticket Checkout Modal */}
+      <BuyTicketModal
+        event={buyTicketEvent}
+        user={user}
+        fapshiStatus={fapshiStatus}
+        feeConfig={feeConfig}
+        onClose={() => setBuyTicketEvent(null)}
+        onTicketPurchased={refreshBootstrap}
       />
 
       {/* Real Fapshi MoMo Purchase & Beat Licensing Modal */}

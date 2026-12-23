@@ -11,6 +11,7 @@ export const DEFAULT_FEE_CONFIG: PlatformFeeConfig = {
   fapshiCollectionFeePct: 3.0, // Fapshi standard 3% collection fee
   songPlatformProfitPct: 7.0, // Lungobay net profit on songs/EPs
   beatPlatformProfitPct: 12.0, // Lungobay net profit on producer beats
+  ticketPlatformProfitPct: 8.0, // Lungobay net profit on live show tickets
   fapshiPayoutFeePct: 0.0, // Fapshi payout API fee (0% standard)
   mtnMomoFeePct: 1.5, // MTN MoMo cashout/operator fee
   orangeMomoFeePct: 1.5, // Orange Money cashout/operator fee
@@ -78,7 +79,7 @@ export function getPlanForTier(tier?: string | null): AccountPlanDefinition {
 
 export function calculateSaleBreakdown(
   grossAmount: number,
-  itemType: 'track' | 'ep' | 'beat' | 'subscription',
+  itemType: 'track' | 'ep' | 'beat' | 'subscription' | 'ticket',
   cfg: PlatformFeeConfig,
   creatorTier: AccountTier = 'free'
 ): SaleFeeBreakdown {
@@ -105,7 +106,13 @@ export function calculateSaleBreakdown(
     0,
     Math.min(
       50,
-      Number(itemType === 'beat' ? cfg.beatPlatformProfitPct : cfg.songPlatformProfitPct) || 0
+      Number(
+        itemType === 'beat'
+          ? cfg.beatPlatformProfitPct
+          : itemType === 'ticket'
+            ? (cfg.ticketPlatformProfitPct ?? 8.0)
+            : cfg.songPlatformProfitPct
+      ) || 0
     )
   );
   const tierDiscount = getPlanForTier(creatorTier).creatorCommissionDiscountPct;

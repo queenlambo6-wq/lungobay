@@ -20,6 +20,8 @@ import type {
   BeatLicenseTier,
   CatalogItemKind,
   EmailDeliveryRecord,
+  EventTicketPass,
+  EventTicketTier,
   Genre,
   MoMoNetwork,
   OwnershipProofType,
@@ -29,6 +31,7 @@ import type {
   PlatformFeeConfig,
   PurchaseRecord,
   ReleaseEP,
+  ShowEvent,
   Track,
 } from '../src/types';
 
@@ -276,6 +279,46 @@ export function initDatabase(): void {
       UNIQUE(buyer_token, track_id)
     );
 
+    CREATE TABLE IF NOT EXISTS events (
+      id TEXT PRIMARY KEY,
+      promoter_id TEXT NOT NULL,
+      promoter_name TEXT NOT NULL,
+      title TEXT NOT NULL,
+      lineup TEXT NOT NULL,
+      venue TEXT NOT NULL,
+      city TEXT NOT NULL,
+      event_date TEXT NOT NULL,
+      doors_time TEXT NOT NULL DEFAULT '19:00',
+      genre_label TEXT NOT NULL DEFAULT 'Live Concert',
+      description TEXT NOT NULL DEFAULT '',
+      cover TEXT,
+      cover_blob_id TEXT,
+      tiers TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'published',
+      featured INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS tickets (
+      id TEXT PRIMARY KEY,
+      ticket_code TEXT UNIQUE NOT NULL,
+      event_id TEXT NOT NULL,
+      transaction_id TEXT NOT NULL,
+      buyer_token TEXT NOT NULL,
+      user_id TEXT,
+      buyer_name TEXT NOT NULL,
+      buyer_email TEXT,
+      buyer_phone TEXT,
+      tier_id TEXT NOT NULL,
+      tier_name TEXT NOT NULL,
+      quantity INTEGER NOT NULL DEFAULT 1,
+      unit_price INTEGER NOT NULL,
+      total_amount INTEGER NOT NULL,
+      checked_in INTEGER NOT NULL DEFAULT 0,
+      checked_in_at TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
     CREATE INDEX IF NOT EXISTS idx_tracks_artist ON tracks(artist_id);
     CREATE INDEX IF NOT EXISTS idx_transactions_fapshi ON transactions(fapshi_trans_id);
     CREATE INDEX IF NOT EXISTS idx_transactions_buyer ON transactions(buyer_token);
@@ -286,6 +329,10 @@ export function initDatabase(): void {
     CREATE INDEX IF NOT EXISTS idx_email_deliveries_tx ON email_deliveries(transaction_id);
     CREATE INDEX IF NOT EXISTS idx_media_blobs_kind ON media_blobs(kind);
     CREATE INDEX IF NOT EXISTS idx_user_likes_buyer ON user_likes(buyer_token);
+    CREATE INDEX IF NOT EXISTS idx_events_promoter ON events(promoter_id);
+    CREATE INDEX IF NOT EXISTS idx_tickets_event ON tickets(event_id);
+    CREATE INDEX IF NOT EXISTS idx_tickets_buyer ON tickets(buyer_token);
+    CREATE INDEX IF NOT EXISTS idx_tickets_code ON tickets(ticket_code);
   `);
 
   // Safe migrations for existing databases
@@ -308,6 +355,7 @@ export function initDatabase(): void {
   ensureColumn('tracks', 'audio_sha256', 'TEXT');
   ensureColumn('tracks', 'verified_at', 'TEXT');
   ensureColumn('tracks', 'rejection_reason', 'TEXT');
+  ensureColumn('platform_settings', 'ticket_platform_profit_pct', 'REAL NOT NULL DEFAULT 8.0');
 
   // Backfill net_amount on legacy seeded payouts
   db.exec(`
@@ -502,6 +550,9 @@ function seedInitialData(): void {
   ensureFeaturedCreatorMedia('kezzy-west', 'Kezzy Westbeatz', 'afro_luxury', 'Buea');
   ensureFeaturedCreatorMedia('chaze-black-hero', 'Chaze Black Hero', 'bamenda_trap', 'Bamenda');
 
+  // Seed dedicated Show Promoter account & 5 Live Cameroon Concerts
+  seedPromoterAndEvents(demoHash);
+
   // 6. Initial Payouts (Locko + Kezzy West + Chaze Black Hero)
   const insertSeedPayout = db.prepare(`
     INSERT OR IGNORE INTO payouts (
@@ -656,12 +707,200 @@ function ensureFeaturedCreatorMedia(
   }
 }
 
+function seedPromoterAndEvents(demoHash: string): void {
+  // 1. Seed a verified Cameroon Show Promoter account
+  db.prepare(`
+    INSERT OR IGNORE INTO users (
+      id, email, password_hash, name, role, is_admin, account_tier, city, genre_label, bio,
+      initials, momo_phone, momo_network, verified_momo, monthly_streams,
+      releases_count, wallet_balance, direct_sales_count, direct_sales_revenue
+    ) VALUES (
+      'douala-live-events', 'promoter@lungobay.cm', ?, 'Douala Live Events', 'promoter', 0, 'gold',
+      'Douala', 'Live Concerts & Festivals',
+      'Official Cameroonian live show promoter hosting concerts across Douala, Yaoundé, Buea, Bamenda & Kribi with instant Fapshi MoMo e-tickets.',
+      'DL', '670000000', 'mtn', 1, 0, 5, 425000, 184, 1850000
+    )
+  `).run(demoHash);
+
+  const seededEvents: Array<{
+    id: string;
+    promoterId: string;
+    promoterName: string;
+    title: string;
+    lineup: string;
+    venue: string;
+    city: string;
+    eventDate: string;
+    doorsTime: string;
+    genreLabel: string;
+    description: string;
+    style: 'afro_luxury' | 'douala_neon' | 'makossa_vinyl' | 'bamenda_trap' | 'abstract_wave';
+    featured: number;
+    tiers: EventTicketTier[];
+  }> = [
+    {
+      id: 'evt-sawa-nights-douala',
+      promoterId: 'douala-live-events',
+      promoterName: 'Douala Live Events',
+      title: 'Sawa Nights Live: Locko, Daphne & Mr Leo',
+      lineup: 'Locko · Daphne · Mr Leo · DJ Karl',
+      venue: 'CanalOlympia Bessengue',
+      city: 'Douala',
+      eventDate: '2027-01-16',
+      doorsTime: '19:30',
+      genreLabel: 'Afropop & Makossa Live',
+      description:
+        'An unforgettable live band experience in the heart of Douala featuring Locko, Daphne, and Mr Leo performing their biggest hits back-to-back.',
+      style: 'afro_luxury',
+      featured: 1,
+      tiers: [
+        { id: 'regular', name: 'Regular Standing', price: 5000, capacity: 400, sold: 142, perks: 'Main arena access + digital QR pass' },
+        { id: 'vip', name: 'VIP Front Stage', price: 15000, capacity: 120, sold: 48, perks: 'Front-row pit, fast-track gate & welcome drink' },
+        { id: 'table', name: 'VVIP Lounge Table (4 Pax)', price: 75000, capacity: 20, sold: 6, perks: 'Reserved lounge table for 4 + bottle service & artist meet' },
+      ],
+    },
+    {
+      id: 'evt-bamenda-hiphop-fest',
+      promoterId: 'kezzy-west',
+      promoterName: 'Kezzy Westbeatz × Bamenda Live',
+      title: 'Bamenda Hip-Hop & Afrobeats Fest: Chaze Black Hero & Kezzy West',
+      lineup: 'Chaze Black Hero · Kezzy West · Jovi · Magasco',
+      venue: 'Ayaba Hotel Grounds',
+      city: 'Bamenda',
+      eventDate: '2027-01-23',
+      doorsTime: '18:00',
+      genreLabel: 'Hip-Hop / Rap & Afrobeats',
+      description:
+        'Bamenda stands up! Live performances of "Freedom", "Ceaser", "Book of Micah", and exclusive live beat showcases by Kezzy Westbeatz.',
+      style: 'bamenda_trap',
+      featured: 1,
+      tiers: [
+        { id: 'regular', name: 'General Access', price: 3000, capacity: 500, sold: 186, perks: 'Full festival grounds access' },
+        { id: 'vip', name: 'VIP Backstage Zone', price: 10000, capacity: 100, sold: 39, perks: 'VIP deck view + meet Chaze & Kezzy West' },
+        { id: 'table', name: 'Gold Crew Table (5 Pax)', price: 50000, capacity: 15, sold: 4, perks: '5 VIP passes + private booth & drinks' },
+      ],
+    },
+    {
+      id: 'evt-yaounde-mega-concert',
+      promoterId: 'douala-live-events',
+      promoterName: 'Douala Live Events',
+      title: 'Yaoundé Urban Mega Show: Tenor, Krys M & Salatiel',
+      lineup: 'Tenor · Krys M · Salatiel · Lady Ponce',
+      venue: 'Palais des Sports de Yaoundé',
+      city: 'Yaoundé',
+      eventDate: '2027-02-06',
+      doorsTime: '19:00',
+      genreLabel: 'Mbole, Bikutsi & Afropop',
+      description:
+        'Cameroon’s biggest indoor arena celebration uniting Yaoundé’s Bikutsi, Mbole, and Afropop superstars on one 360-degree stage.',
+      style: 'douala_neon',
+      featured: 1,
+      tiers: [
+        { id: 'regular', name: 'Tribune Standard', price: 5000, capacity: 800, sold: 274, perks: 'Seated arena access + instant e-ticket' },
+        { id: 'vip', name: 'Golden Circle VIP', price: 20000, capacity: 180, sold: 62, perks: 'Golden circle floor + express MoMo gate' },
+        { id: 'table', name: 'Royal Box (6 Pax)', price: 100000, capacity: 12, sold: 3, perks: 'Private panoramic box for 6 + refreshments' },
+      ],
+    },
+    {
+      id: 'evt-buea-mountain-wave',
+      promoterId: 'kezzy-west',
+      promoterName: 'Kezzy Westbeatz Live',
+      title: 'Buea Mountain Wave: Kezzy West, Rinyu & Tzy Panchak',
+      lineup: 'Kezzy West · Rinyu · Tzy Panchak · Blanche Bailly',
+      venue: 'Molyko Omnisport Arena',
+      city: 'Buea',
+      eventDate: '2027-02-14',
+      doorsTime: '18:30',
+      genreLabel: 'Afrosounds & Valentine Live',
+      description:
+        'A special Valentine’s live night at the foot of Mount Cameroon with live vocals from Rinyu, Kezzy West, and Tzy Panchak.',
+      style: 'abstract_wave',
+      featured: 0,
+      tiers: [
+        { id: 'regular', name: 'Regular Entry', price: 4000, capacity: 350, sold: 95, perks: 'General floor entry' },
+        { id: 'vip', name: 'Couples VIP Pass (2 Pax)', price: 15000, capacity: 80, sold: 28, perks: 'Entry for 2 + VIP seating & roses' },
+      ],
+    },
+    {
+      id: 'evt-kribi-makossa-sunset',
+      promoterId: 'douala-live-events',
+      promoterName: 'Douala Live Events',
+      title: 'Kribi Beach Makossa Sunset: Charlotte Dipanda & Cysoul',
+      lineup: 'Charlotte Dipanda · Cysoul · Petit Pays',
+      venue: 'Tara Plage Ocean Stage',
+      city: 'Kribi',
+      eventDate: '2027-02-27',
+      doorsTime: '17:00',
+      genreLabel: 'Acoustic Makossa & Afro-Soul',
+      description:
+        'Open-air sunset concert on the golden sands of Kribi featuring live acoustic bands and classic Cameroonian Makossa melodies.',
+      style: 'makossa_vinyl',
+      featured: 0,
+      tiers: [
+        { id: 'regular', name: 'Beachfront Access', price: 7500, capacity: 300, sold: 112, perks: 'Open-air ocean stage access' },
+        { id: 'vip', name: 'Cabana Lounge VIP', price: 25000, capacity: 60, sold: 24, perks: 'Shaded beach cabana + grilled fish & drink' },
+      ],
+    },
+  ];
+
+  const insertEvent = db.prepare(`
+    INSERT OR IGNORE INTO events (
+      id, promoter_id, promoter_name, title, lineup, venue, city, event_date, doors_time,
+      genre_label, description, cover, cover_blob_id, tiers, status, featured
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'published', ?)
+  `);
+
+  for (let i = 0; i < seededEvents.length; i++) {
+    const ev = seededEvents[i];
+    const exists = db.prepare('SELECT id FROM events WHERE id = ?').get(ev.id) as
+      | { id: string }
+      | undefined;
+    if (exists) continue;
+    const posterSvg = buildStudioCoverSvg(
+      {
+        title: ev.title.split(':')[0],
+        artist: ev.lineup.split('·')[0].trim(),
+        genre: ev.genreLabel,
+        city: ev.city,
+        style: ev.style,
+        includeText: true,
+      },
+      ev.style,
+      7001 + i * 313
+    );
+    const saved = saveMediaBlob({
+      kind: 'cover',
+      filename: `${ev.id}-poster.svg`,
+      mimeType: 'image/svg+xml',
+      buffer: posterSvg,
+    });
+    insertEvent.run(
+      ev.id,
+      ev.promoterId,
+      ev.promoterName,
+      ev.title,
+      ev.lineup,
+      ev.venue,
+      ev.city,
+      ev.eventDate,
+      ev.doorsTime,
+      ev.genreLabel,
+      ev.description,
+      `/api/media/${saved.id}`,
+      saved.id,
+      JSON.stringify(ev.tiers),
+      ev.featured
+    );
+  }
+}
+
 export function getPlatformFeeConfig(): PlatformFeeConfig {
   const row = db.prepare("SELECT * FROM platform_settings WHERE id = 'default'").get() as unknown as
     | {
         fapshi_collection_fee_pct: number;
         song_platform_profit_pct: number;
         beat_platform_profit_pct: number;
+        ticket_platform_profit_pct?: number;
         fapshi_payout_fee_pct: number;
         mtn_momo_fee_pct: number;
         orange_momo_fee_pct: number;
@@ -676,6 +915,7 @@ export function getPlatformFeeConfig(): PlatformFeeConfig {
     fapshiCollectionFeePct: Number(row.fapshi_collection_fee_pct),
     songPlatformProfitPct: Number(row.song_platform_profit_pct),
     beatPlatformProfitPct: Number(row.beat_platform_profit_pct),
+    ticketPlatformProfitPct: Number(row.ticket_platform_profit_pct ?? 8.0),
     fapshiPayoutFeePct: Number(row.fapshi_payout_fee_pct),
     mtnMomoFeePct: Number(row.mtn_momo_fee_pct),
     orangeMomoFeePct: Number(row.orange_momo_fee_pct),
@@ -695,6 +935,7 @@ export function updatePlatformFeeConfig(patch: Partial<PlatformFeeConfig>): Plat
     fapshiCollectionFeePct: clampPct(patch.fapshiCollectionFeePct, cur.fapshiCollectionFeePct, 25),
     songPlatformProfitPct: clampPct(patch.songPlatformProfitPct, cur.songPlatformProfitPct, 50),
     beatPlatformProfitPct: clampPct(patch.beatPlatformProfitPct, cur.beatPlatformProfitPct, 50),
+    ticketPlatformProfitPct: clampPct(patch.ticketPlatformProfitPct, cur.ticketPlatformProfitPct, 50),
     fapshiPayoutFeePct: clampPct(patch.fapshiPayoutFeePct, cur.fapshiPayoutFeePct, 20),
     mtnMomoFeePct: clampPct(patch.mtnMomoFeePct, cur.mtnMomoFeePct, 20),
     orangeMomoFeePct: clampPct(patch.orangeMomoFeePct, cur.orangeMomoFeePct, 20),
@@ -714,6 +955,7 @@ export function updatePlatformFeeConfig(patch: Partial<PlatformFeeConfig>): Plat
     SET fapshi_collection_fee_pct = ?,
         song_platform_profit_pct = ?,
         beat_platform_profit_pct = ?,
+        ticket_platform_profit_pct = ?,
         fapshi_payout_fee_pct = ?,
         mtn_momo_fee_pct = ?,
         orange_momo_fee_pct = ?,
@@ -726,6 +968,7 @@ export function updatePlatformFeeConfig(patch: Partial<PlatformFeeConfig>): Plat
     next.fapshiCollectionFeePct,
     next.songPlatformProfitPct,
     next.beatPlatformProfitPct,
+    next.ticketPlatformProfitPct,
     next.fapshiPayoutFeePct,
     next.mtnMomoFeePct,
     next.orangeMomoFeePct,
@@ -877,6 +1120,99 @@ export interface DbMediaBlobRow {
   sha256: string;
   data: Uint8Array;
   created_at: string;
+}
+
+export interface DbEventRow {
+  id: string;
+  promoter_id: string;
+  promoter_name: string;
+  title: string;
+  lineup: string;
+  venue: string;
+  city: string;
+  event_date: string;
+  doors_time: string;
+  genre_label: string;
+  description: string;
+  cover: string | null;
+  cover_blob_id: string | null;
+  tiers: string;
+  status: string;
+  featured: number;
+  created_at: string;
+}
+
+export interface DbTicketRow {
+  id: string;
+  ticket_code: string;
+  event_id: string;
+  transaction_id: string;
+  buyer_token: string;
+  user_id: string | null;
+  buyer_name: string;
+  buyer_email: string | null;
+  buyer_phone: string | null;
+  tier_id: string;
+  tier_name: string;
+  quantity: number;
+  unit_price: number;
+  total_amount: number;
+  checked_in: number;
+  checked_in_at: string | null;
+  created_at: string;
+}
+
+export function mapEventRow(row: DbEventRow): ShowEvent {
+  const tiers = JSON.parse(row.tiers) as EventTicketTier[];
+  const totalSold = tiers.reduce((s, t) => s + (t.sold || 0), 0);
+  const totalCapacity = tiers.reduce((s, t) => s + (t.capacity || 0), 0);
+  const minPrice = tiers.length > 0 ? Math.min(...tiers.map((t) => t.price)) : 0;
+  return {
+    id: row.id,
+    promoterId: row.promoter_id,
+    promoterName: row.promoter_name,
+    title: row.title,
+    lineup: row.lineup,
+    venue: row.venue,
+    city: row.city,
+    eventDate: row.event_date,
+    doorsTime: row.doors_time,
+    genreLabel: row.genre_label,
+    description: row.description,
+    cover: row.cover ?? undefined,
+    tiers,
+    status: (row.status as ShowEvent['status']) || 'published',
+    featured: row.featured === 1,
+    totalSold,
+    totalCapacity,
+    minPrice,
+  };
+}
+
+export function mapTicketRow(row: DbTicketRow, event?: DbEventRow | null): EventTicketPass {
+  return {
+    id: row.id,
+    ticketCode: row.ticket_code,
+    eventId: row.event_id,
+    eventTitle: event?.title || 'Lungobay Live Show',
+    eventVenue: event?.venue || 'Cameroon Arena',
+    eventCity: event?.city || 'Douala',
+    eventDate: event?.event_date || '',
+    doorsTime: event?.doors_time || '19:00',
+    eventCover: event?.cover ?? undefined,
+    transactionId: row.transaction_id,
+    buyerName: row.buyer_name,
+    buyerEmail: row.buyer_email ?? undefined,
+    buyerPhone: row.buyer_phone ?? undefined,
+    tierId: row.tier_id,
+    tierName: row.tier_name,
+    quantity: row.quantity,
+    unitPrice: row.unit_price,
+    totalAmount: row.total_amount,
+    checkedIn: row.checked_in === 1,
+    checkedInAt: row.checked_in_at ?? undefined,
+    createdAt: formatShortDate(row.created_at),
+  };
 }
 
 export function saveMediaBlob(params: {
@@ -1195,6 +1531,56 @@ export function settleTransactionIfPaid(
               fresh.user_id
             );
           }
+        } else if (fresh.item_type === 'ticket') {
+          const evRow = db
+            .prepare('SELECT * FROM events WHERE id = ?')
+            .get(fresh.item_id) as unknown as DbEventRow | undefined;
+          if (evRow) {
+            const [tierIdRaw, qtyRaw] = String(fresh.license_tier || 'regular:1').split(':');
+            const qty = Math.max(1, Math.min(10, parseInt(qtyRaw || '1', 10) || 1));
+            const tiers = JSON.parse(evRow.tiers) as EventTicketTier[];
+            const tier = tiers.find((t) => t.id === tierIdRaw) || tiers[0];
+            if (tier) {
+              tier.sold = (tier.sold || 0) + qty;
+              const allSoldOut = tiers.every((t) => t.sold >= t.capacity);
+              db.prepare('UPDATE events SET tiers = ?, status = ? WHERE id = ?').run(
+                JSON.stringify(tiers),
+                allSoldOut ? 'sold_out' : evRow.status,
+                evRow.id
+              );
+              const ticketId = `tix_${crypto.randomUUID().slice(0, 12)}`;
+              const ticketCode = `LB-TIX-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+              db.prepare(`
+                INSERT OR IGNORE INTO tickets (
+                  id, ticket_code, event_id, transaction_id, buyer_token, user_id,
+                  buyer_name, buyer_email, buyer_phone, tier_id, tier_name,
+                  quantity, unit_price, total_amount
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              `).run(
+                ticketId,
+                ticketCode,
+                evRow.id,
+                fresh.id,
+                fresh.buyer_token,
+                fresh.user_id,
+                fresh.buyer_name || 'Lungobay Guest',
+                fresh.buyer_email,
+                fresh.buyer_phone,
+                tier.id,
+                tier.name,
+                qty,
+                tier.price,
+                fresh.amount
+              );
+            }
+          }
+          db.prepare(`
+            UPDATE users
+            SET wallet_balance = wallet_balance + ?,
+                direct_sales_count = direct_sales_count + 1,
+                direct_sales_revenue = direct_sales_revenue + ?
+            WHERE id = ?
+          `).run(fresh.artist_share, fresh.artist_share, fresh.artist_id);
         } else {
           const trackIds = JSON.parse(fresh.track_ids) as string[];
           const insertEntitlement = db.prepare(`
