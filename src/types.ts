@@ -25,6 +25,16 @@ export type AccountTier = 'free' | 'featured' | 'gold';
 
 export type OwnershipStatus = 'verified' | 'pending' | 'rejected';
 
+export type VoiceTagPosition = 'start' | 'end' | 'both';
+
+export interface VoiceTagConfig {
+  enabled: boolean;
+  defaultPosition: VoiceTagPosition;
+  customTagUploaded: boolean;
+  tagUrl: string;
+  tagFilename?: string;
+}
+
 export type OwnershipProofType =
   | 'sonacam_cert'
   | 'isrc_distributor'
@@ -130,6 +140,8 @@ export interface Track {
   audioSha256?: string;
   verifiedAt?: string;
   rejectionReason?: string;
+  voiceTagPosition?: VoiceTagPosition;
+  voiceTagBaked?: boolean;
 }
 
 export interface ReleaseEP {

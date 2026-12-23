@@ -24,12 +24,15 @@ import {
   AlertTriangle,
   ExternalLink,
   Fingerprint,
+  Volume2,
+  Play,
 } from 'lucide-react';
-import { AccountTier, AuthUser, PlatformFeeConfig } from '../types';
+import { AccountTier, AuthUser, PlatformFeeConfig, VoiceTagPosition } from '../types';
 import { AdminOverviewPayload, api, ApiError, DatabaseStatsPayload } from '../api/client';
 import { formatXAF } from '../data/catalog';
 import { LanguageToggle, useI18n } from '../i18n';
 import { TierBadge } from './TierBadge';
+import { audioEngine } from '../utils/audioEngine';
 
 type AdminTab = 'overview' | 'rights' | 'fees' | 'users' | 'catalog' | 'ledger' | 'database';
 
@@ -845,6 +848,128 @@ export function AdminPanelView({
                     </div>
                   </div>
                 </aside>
+
+                {/* Platform Voice Tag Studio Controls */}
+                {data.voiceTagConfig && (
+                  <div className="lg:col-span-2 rounded-lg bg-white border border-light-outline-variant p-6 flex flex-col gap-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5">
+                        <div className="w-9 h-9 rounded-md bg-studio-black text-white flex items-center justify-center">
+                          <Volume2 className="w-5 h-5 text-studio-red" />
+                        </div>
+                        <div>
+                          <h3 className="font-headline text-title-lg text-light-on-surface">
+                            Lungobay Platform Voice Tag Engine
+                          </h3>
+                          <p className="font-body text-xs text-light-on-surface-variant">
+                            Active file: <code>{data.voiceTagConfig.tagFilename}</code> · Applied automatically to all uploaded songs &amp; beats.
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (data.voiceTagConfig) audioEngine.setVoiceTagConfig(data.voiceTagConfig);
+                          audioEngine.previewVoiceTag();
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-md bg-studio-black text-white px-4 py-2 font-label text-xs hover:bg-studio-red transition-colors"
+                      >
+                        <Play className="w-3.5 h-3.5 fill-current" />
+                        <span>Play Active Voice Tag</span>
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-4">
+                      <label className="inline-flex items-center gap-2 cursor-pointer font-label text-xs">
+                        <input
+                          type="checkbox"
+                          checked={data.voiceTagConfig.enabled}
+                          onChange={async (e) => {
+                            const res = await api.updateAdminVoiceTag({ enabled: e.target.checked });
+                            audioEngine.setVoiceTagConfig(res.voiceTagConfig);
+                            setData((prev) =>
+                              prev ? { ...prev, voiceTagConfig: res.voiceTagConfig } : prev
+                            );
+                            await onPlatformMutated();
+                            showNotice(
+                              `Platform Voice Tag ${res.voiceTagConfig.enabled ? 'ENABLED' : 'PAUSED'} globally.`
+                            );
+                          }}
+                          className="accent-studio-red w-4 h-4"
+                        />
+                        <span>Enforce Voice Tag on All Platform Uploads</span>
+                      </label>
+
+                      <div className="flex items-center gap-2">
+                        <span className="font-label text-xs text-light-on-surface-variant">
+                          Default Placement:
+                        </span>
+                        <select
+                          value={data.voiceTagConfig.defaultPosition}
+                          onChange={async (e) => {
+                            const pos = e.target.value as VoiceTagPosition;
+                            const res = await api.updateAdminVoiceTag({ defaultPosition: pos });
+                            audioEngine.setVoiceTagConfig(res.voiceTagConfig);
+                            setData((prev) =>
+                              prev ? { ...prev, voiceTagConfig: res.voiceTagConfig } : prev
+                            );
+                            await onPlatformMutated();
+                            showNotice(`Default voice tag placement set to "${pos.toUpperCase()}".`);
+                          }}
+                          className="rounded border border-light-outline-variant bg-white px-2.5 py-1.5 font-label text-xs"
+                        >
+                          <option value="start">Start of Track</option>
+                          <option value="end">End of Track</option>
+                          <option value="both">Both Start &amp; End</option>
+                        </select>
+                      </div>
+
+                      <label className="inline-flex items-center gap-1.5 rounded-md border border-dashed border-light-outline-variant bg-light-surface-container-low px-3 py-1.5 font-label text-xs cursor-pointer hover:border-studio-black">
+                        <FileAudio className="w-3.5 h-3.5 text-studio-red" />
+                        <span>Upload Custom Studio Tag (WAV / MP3)</span>
+                        <input
+                          type="file"
+                          accept="audio/wav,audio/mpeg,.wav,.mp3"
+                          className="hidden"
+                          onChange={async (e) => {
+                            const f = e.target.files?.[0];
+                            e.target.value = '';
+                            if (!f) return;
+                            try {
+                              const res = await api.uploadAdminVoiceTag(f);
+                              audioEngine.setVoiceTagConfig(res.voiceTagConfig);
+                              setData((prev) =>
+                                prev ? { ...prev, voiceTagConfig: res.voiceTagConfig } : prev
+                              );
+                              await onPlatformMutated();
+                              showNotice(res.message);
+                            } catch (err) {
+                              showNotice(err instanceof ApiError ? err.message : 'Upload failed.');
+                            }
+                          }}
+                        />
+                      </label>
+
+                      {data.voiceTagConfig.customTagUploaded && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const res = await api.updateAdminVoiceTag({ resetToDefault: true });
+                            audioEngine.setVoiceTagConfig(res.voiceTagConfig);
+                            setData((prev) =>
+                              prev ? { ...prev, voiceTagConfig: res.voiceTagConfig } : prev
+                            );
+                            await onPlatformMutated();
+                            showNotice('Reset to built-in Lungobay studio voice tag.');
+                          }}
+                          className="font-label text-xs text-studio-red hover:underline"
+                        >
+                          Reset to Built-In Tag
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 

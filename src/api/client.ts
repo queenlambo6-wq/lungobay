@@ -19,6 +19,8 @@ import type {
   ReleaseEP,
   ShowEvent,
   Track,
+  VoiceTagConfig,
+  VoiceTagPosition,
   WithdrawalFeeBreakdown,
 } from '../types';
 
@@ -80,6 +82,7 @@ export interface BootstrapPayload {
   purchases: PurchaseRecord[];
   payouts: PayoutRecord[];
   feeConfig: PlatformFeeConfig;
+  voiceTagConfig?: VoiceTagConfig;
   accountPlans: AccountPlanDefinition[];
   fapshi: FapshiGatewayStatus;
 }
@@ -132,6 +135,7 @@ export interface StudioOverviewPayload {
   payouts: PayoutRecord[];
   recentSales: PurchaseRecord[];
   feeConfig: PlatformFeeConfig;
+  voiceTagConfig?: VoiceTagConfig;
   fapshi: FapshiGatewayStatus;
 }
 
@@ -169,6 +173,7 @@ export interface AdminOverviewPayload {
     totalTracks: number;
   };
   feeConfig: PlatformFeeConfig;
+  voiceTagConfig?: VoiceTagConfig;
   fapshi: FapshiGatewayStatus;
   users: AuthUser[];
   tracks: Track[];
@@ -328,6 +333,7 @@ export const api = {
     audioFile?: File | null;
     coverFile?: File | null;
     aiCoverBlobId?: string | null;
+    voiceTagPosition?: VoiceTagPosition;
     rightsHolderName: string;
     proofType: OwnershipProofType;
     isrcCode?: string;
@@ -353,6 +359,7 @@ export const api = {
     if (payload.audioFile) fd.append('audio', payload.audioFile);
     if (payload.coverFile) fd.append('cover', payload.coverFile);
     if (payload.aiCoverBlobId) fd.append('aiCoverBlobId', payload.aiCoverBlobId);
+    if (payload.voiceTagPosition) fd.append('voiceTagPosition', payload.voiceTagPosition);
     if (payload.proofFile) fd.append('proof', payload.proofFile);
 
     return apiRequest<{ track: Track }>('/api/studio/tracks', {
@@ -529,4 +536,23 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ force }),
     }),
+
+  updateAdminVoiceTag: (patch: {
+    enabled?: boolean;
+    defaultPosition?: VoiceTagPosition;
+    resetToDefault?: boolean;
+  }) =>
+    apiRequest<{ voiceTagConfig: VoiceTagConfig }>('/api/admin/voice-tag', {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+
+  uploadAdminVoiceTag: (audioFile: File) => {
+    const fd = new FormData();
+    fd.append('audio', audioFile);
+    return apiRequest<{ voiceTagConfig: VoiceTagConfig; message: string }>(
+      '/api/admin/voice-tag/upload',
+      { method: 'POST', body: fd }
+    );
+  },
 };

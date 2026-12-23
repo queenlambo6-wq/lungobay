@@ -25,8 +25,10 @@ import {
   FileCheck2,
   Fingerprint,
   Sparkles,
+  Volume2,
 } from 'lucide-react';
 import { AiCoverStudioModal } from './AiCoverStudioModal';
+import { audioEngine } from '../utils/audioEngine';
 import {
   AuthUser,
   BeatLicensePrices,
@@ -39,6 +41,7 @@ import {
   PlatformFeeConfig,
   StudioTab,
   Track,
+  VoiceTagPosition,
 } from '../types';
 import { formatXAF } from '../data/catalog';
 import { CoverArt } from './CoverArt';
@@ -156,6 +159,7 @@ export function ArtistStudioView({
   const [aiCover, setAiCover] = useState<{ blobId: string; coverUrl: string; provider: string } | null>(null);
   const [aiCoverModalOpen, setAiCoverModalOpen] = useState(false);
   const [aiCoverTargetTrack, setAiCoverTargetTrack] = useState<Track | null>(null);
+  const [voiceTagPosition, setVoiceTagPosition] = useState<VoiceTagPosition>('start');
   const [rightsHolderName, setRightsHolderName] = useState(user?.name || '');
   const [proofType, setProofType] = useState<OwnershipProofType>('sonacam_cert');
   const [isrcCode, setIsrcCode] = useState('');
@@ -416,6 +420,7 @@ export function ArtistStudioView({
         audioFile,
         coverFile,
         aiCoverBlobId: !coverFile && aiCover ? aiCover.blobId : null,
+        voiceTagPosition,
         proofFile,
       });
 
@@ -786,7 +791,8 @@ export function ArtistStudioView({
                           {track.kind === 'beat' ? `${t('beatWord')} · ${track.bpm} BPM` : track.genreLabel} ·{' '}
                           {track.streams.toLocaleString('en-US')} {t('playsWord')} · {track.buys}{' '}
                           {track.kind === 'beat' ? t('licensesWord') : t('buysWord')}
-                          {track.isrcCode ? ` · ISRC ${track.isrcCode}` : ''}
+                          {track.isrcCode ? ` · ISRC ${track.isrcCode}` : ''} ·{' '}
+                          Tag: {track.voiceTagPosition === 'both' ? 'Start & End' : track.voiceTagPosition === 'end' ? 'End' : 'Start'}
                         </p>
                         {track.ownershipStatus === 'rejected' && track.rejectionReason && (
                           <p className="font-body text-xs text-studio-red mt-0.5">
@@ -1351,6 +1357,49 @@ export function ArtistStudioView({
                   </div>
                 </div>
               )}
+
+              {/* Lungobay Platform Voice Tag Placement (Applied to All Uploads) */}
+              <div className="rounded-lg bg-studio-black text-white border border-studio-border p-4 flex flex-col gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Volume2 className="w-4 h-4 text-studio-red shrink-0" />
+                    <h3 className="font-title text-sm text-white">
+                      Lungobay Platform Voice Tag (Required on All Uploads)
+                    </h3>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => audioEngine.previewVoiceTag()}
+                    className="inline-flex items-center gap-1 rounded bg-studio-elevated border border-studio-border px-2.5 py-1 font-label text-xs text-white hover:border-studio-red"
+                  >
+                    <Play className="w-3 h-3 fill-current text-studio-red" />
+                    <span>Preview Tag</span>
+                  </button>
+                </div>
+                <p className="font-body text-xs text-studio-muted">
+                  Every song, beat, or project uploaded on Lungobay automatically carries our official &quot;Lungobay&quot; voice tag on streaming previews. Choose where it plays:
+                </p>
+                <div className="grid grid-cols-3 gap-2">
+                  {[
+                    { id: 'start' as VoiceTagPosition, label: 'Start of Track' },
+                    { id: 'end' as VoiceTagPosition, label: 'End of Track' },
+                    { id: 'both' as VoiceTagPosition, label: 'Start & End' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setVoiceTagPosition(opt.id)}
+                      className={`rounded-md py-2 px-2.5 font-label text-xs transition-colors ${
+                        voiceTagPosition === opt.id
+                          ? 'bg-studio-red text-white'
+                          : 'bg-studio-elevated border border-studio-border text-studio-muted hover:text-white'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
 
               {/* Ownership & Authenticity Proof Section (Required Before Selling) */}
               <div className="rounded-lg bg-light-surface-container-low border border-light-outline-variant p-4 flex flex-col gap-3">

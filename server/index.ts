@@ -26,6 +26,7 @@ import {
   getFeaturedEp,
   getMediaBlob,
   getPlatformFeeConfig,
+  getVoiceTagConfig,
   hashPassword,
   initDatabase,
   mapArtistRow,
@@ -39,8 +40,10 @@ import {
   saveMediaBlob,
   settleTransactionIfPaid,
   updatePlatformFeeConfig,
+  updateVoiceTagConfig,
   verifyPassword,
 } from './db';
+import { bakeVoiceTagIntoWav, getBuiltInVoiceTagWav, isPcm16Wav } from './voiceTag';
 import { AI_COVER_STYLES, AiCoverStyleId, buildStudioCoverSvg, generateAiCoverArt } from './aiCover';
 import {
   createDirectPay,
@@ -64,7 +67,7 @@ import {
 } from './fees';
 import { syncCatalogRealMediaToDatabase } from './mediaSync';
 import { sendPurchaseDeliveryEmail, verifySignedDownloadToken } from './mailer';
-import type { AccountTier, AuthUser, BeatLicenseTier, EventTicketTier, Genre, MoMoNetwork } from '../src/types';
+import type { AccountTier, AuthUser, BeatLicenseTier, EventTicketTier, Genre, MoMoNetwork, VoiceTagPosition } from '../src/types';
 
 const envLocalPath = path.resolve(process.cwd(), '.env.local');
 if (fs.existsSync(envLocalPath)) {
@@ -786,6 +789,10 @@ export function createApiApp() {
       purchases,
       payouts,
       feeConfig: getPlatformFeeConfig(),
+      voiceTagConfig: (() => {
+        const { blobId: _ignored, ...pub } = getVoiceTagConfig();
+        return pub;
+      })(),
       accountPlans: Object.values(ACCOUNT_PLANS),
       fapshi: getPublicGatewayStatus(),
     });
@@ -838,7 +845,24 @@ export function createApiApp() {
     res.json({ liked, likedTrackIds: likedRows.map((r) => r.track_id) });
   });
 
-  // Real Same-Origin HD Audio Stream (HTTP 206 Range streaming for instant playback & seeking)
+  // Serve the official Lungobay Platform Voice Tag WAV (built-in or Admin custom upload)
+  app.get('/api/platform/voice-tag.wav', (req, res) => {
+    const cfg = getVoiceTagConfig();
+    if (cfg.blobId) {
+      const blob = getMediaBlob(cfg.blobId);
+      if (blob) {
+        streamBufferWithRange(req, res, Buffer.from(blob.data), blob.mime_type || 'audio/wav', {
+          'Cache-Control': 'public, max-age=3600',
+        });
+        return;
+      }
+    }
+    streamBufferWithRange(req, res, getBuiltInVoiceTagWav(), 'audio/wav', {
+      'Cache-Control': 'public, max-age=3600',
+    });
+  });
+
+  // Real Same-Origin HD Audio Stream (HTTP 206 Range streaming + automatic Lungobay Voice Tag!)
   app.get('/api/tracks/:id/stream-audio', async (req, res) => {
     try {
       const trackRow = queryOne<DbTrackRow>('SELECT * FROM tracks WHERE id = ?', req.params.id);
@@ -847,8 +871,33 @@ export function createApiApp() {
         return;
       }
       const audio = await resolveTrackStreamBuffer(trackRow);
-      streamBufferWithRange(req, res, audio.buf, audio.mimeType, {
+      const tagCfg = getVoiceTagConfig();
+      const rawPos = trackRow.voice_tag_position || tagCfg.defaultPosition;
+      const tagPos: VoiceTagPosition =
+        rawPos === 'end' || rawPos === 'both' ? rawPos : 'start';
+
+      let finalBuf = audio.buf;
+      let voiceTagHeader = 'disabled';
+
+      if (tagCfg.enabled) {
+        // Physically bake the Lungobay voice tag into PCM WAV streams (studio beats + uploaded WAVs!)
+        if (isPcm16Wav(audio.buf)) {
+          const customTagBlob = tagCfg.blobId ? getMediaBlob(tagCfg.blobId) : null;
+          const tagWav =
+            customTagBlob && isPcm16Wav(Buffer.from(customTagBlob.data))
+              ? Buffer.from(customTagBlob.data)
+              : getBuiltInVoiceTagWav();
+          finalBuf = bakeVoiceTagIntoWav(audio.buf, tagWav, tagPos);
+          voiceTagHeader = `baked-${tagPos}`;
+        } else {
+          // Compressed MP3 / M4A / OGG streams get real-time synced voice tag overlay in audioEngine
+          voiceTagHeader = `overlay-${tagPos}`;
+        }
+      }
+
+      streamBufferWithRange(req, res, finalBuf, audio.mimeType, {
         'X-Lungobay-Audio-Source': audio.source,
+        'X-Lungobay-Voice-Tag': voiceTagHeader,
       });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Audio stream error.' });
@@ -1563,6 +1612,10 @@ export function createApiApp() {
       payouts: payoutRows.map(mapPayoutRow),
       recentSales: salesRows.map(mapTransactionToPurchase),
       feeConfig: getPlatformFeeConfig(),
+      voiceTagConfig: (() => {
+        const { blobId: _ignored, ...pub } = getVoiceTagConfig();
+        return pub;
+      })(),
       fapshi: {
         ...gwStatus,
         balances: {
@@ -1770,6 +1823,12 @@ export function createApiApp() {
 
       // New artist uploads require Admin Ownership Authenticity Verification before sales unlock
       const initialOwnershipStatus = user.is_admin === 1 ? 'verified' : 'pending';
+      const defaultTagPos = getVoiceTagConfig().defaultPosition;
+      const rawTagPos = String(req.body.voiceTagPosition || defaultTagPos);
+      const voiceTagPosition: VoiceTagPosition =
+        rawTagPos === 'end' || rawTagPos === 'both' || rawTagPos === 'start'
+          ? rawTagPos
+          : defaultTagPos;
 
       if (user.role === 'listener') {
         db.prepare("UPDATE users SET role = 'artist_producer' WHERE id = ?").run(user.id);
@@ -1781,8 +1840,8 @@ export function createApiApp() {
           cover, audio_url, audio_blob_id, cover_blob_id, duration, duration_sec,
           price, beat_prices, musical_key, featured_in_fresh, bpm, key_freq, mood,
           ownership_status, isrc_code, rights_holder_name, proof_type, proof_blob_id,
-          proof_document_url, audio_sha256, verified_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 220, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          proof_document_url, audio_sha256, verified_at, voice_tag_position
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 220, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         id,
         kind,
@@ -1810,7 +1869,8 @@ export function createApiApp() {
         proofBlobId,
         proofDocumentUrl,
         audioSha256,
-        initialOwnershipStatus === 'verified' ? new Date().toISOString() : null
+        initialOwnershipStatus === 'verified' ? new Date().toISOString() : null,
+        voiceTagPosition
       );
 
       db.prepare('UPDATE users SET releases_count = releases_count + 1 WHERE id = ?').run(user.id);
@@ -2379,6 +2439,10 @@ export function createApiApp() {
         totalTracks: tracks.length,
       },
       feeConfig: getPlatformFeeConfig(),
+      voiceTagConfig: (() => {
+        const { blobId: _ignored, ...pub } = getVoiceTagConfig();
+        return pub;
+      })(),
       fapshi: {
         ...gwStatus,
         balances: {
@@ -2535,6 +2599,59 @@ export function createApiApp() {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Database export failed.' });
     }
   });
+
+  // Admin Platform Voice Tag Controls (Global toggle, default start/end/both placement, & custom audio upload)
+  app.patch('/api/admin/voice-tag', requireAdmin, (req, res) => {
+    const { enabled, defaultPosition, resetToDefault } = req.body || {};
+    const updated = updateVoiceTagConfig({
+      enabled: typeof enabled === 'boolean' ? enabled : undefined,
+      defaultPosition:
+        defaultPosition === 'start' || defaultPosition === 'end' || defaultPosition === 'both'
+          ? defaultPosition
+          : undefined,
+      blobId: resetToDefault ? null : undefined,
+    });
+    const { blobId: _ignored, ...pub } = updated;
+    res.json({ voiceTagConfig: pub });
+  });
+
+  app.post(
+    '/api/admin/voice-tag/upload',
+    requireAdmin,
+    (req, res, next) => {
+      uploadMiddleware.single('audio')(req, res, (err) => {
+        if (err) {
+          res.status(400).json({ error: err instanceof Error ? err.message : 'Voice tag upload failed.' });
+          return;
+        }
+        next();
+      });
+    },
+    (req, res) => {
+      const file = req.file;
+      if (!file || !fs.existsSync(file.path)) {
+        res.status(400).json({ error: 'Select a WAV or MP3 audio file for the Lungobay voice tag.' });
+        return;
+      }
+      const buf = fs.readFileSync(file.path);
+      if (buf.length > 5 * 1024 * 1024) {
+        res.status(400).json({ error: 'Voice tag file must be under 5 MB.' });
+        return;
+      }
+      const saved = saveMediaBlob({
+        kind: 'audio',
+        filename: file.originalname || 'custom-lungobay-voice-tag.wav',
+        mimeType: file.mimetype || 'audio/wav',
+        buffer: buf,
+      });
+      const updated = updateVoiceTagConfig({ blobId: saved.id, enabled: true });
+      const { blobId: _ignored, ...pub } = updated;
+      res.status(201).json({
+        voiceTagConfig: pub,
+        message: `Uploaded custom Lungobay voice tag "${file.originalname}" (${(buf.length / 1024).toFixed(1)} KB).`,
+      });
+    }
+  );
 
   // Sync real official song audios & high-res cover arts from iTunes + Deezer into SQLite media_blobs
   app.post('/api/admin/catalog/sync-media', requireAdmin, async (req, res) => {

@@ -176,6 +176,7 @@ export default function App() {
       setPurchases(data.purchases);
       setPayouts(data.payouts);
       setFeeConfig(data.feeConfig);
+      if (data.voiceTagConfig) audioEngine.setVoiceTagConfig(data.voiceTagConfig);
       if (Array.isArray(data.accountPlans)) setAccountPlans(data.accountPlans);
       setFapshiStatus(data.fapshi);
     } catch {

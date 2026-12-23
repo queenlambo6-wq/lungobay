@@ -1,4 +1,4 @@
-import { Track } from '../types';
+import { Track, VoiceTagConfig, VoiceTagPosition } from '../types';
 
 export type RepeatMode = 'off' | 'all' | 'one';
 
@@ -11,6 +11,7 @@ export interface AudioPlaybackSnapshot {
   volume: number;
   muted: boolean;
   repeatMode: RepeatMode;
+  voiceTagPlaying: boolean;
   error: string | null;
 }
 
@@ -29,12 +30,14 @@ interface MediaSessionHandlers {
  * Lungobay HD Audio Engine (Spotify / Apple Music-grade Web Audio Player):
  * - Plays real same-origin HD audio directly from `/api/tracks/:id/stream-audio`
  *   with HTTP 206 Partial Content Range seeking.
+ * - Automatically plays the official Lungobay Voice Tag at the start and/or end of every
+ *   uploaded song, beat, or project (WAV streams have it physically baked into the PCM server-side;
+ *   MP3/M4A/OGG streams receive synchronized real-time voice-tag playback with gentle ducking).
  * - Starts playback SYNCHRONOUSLY inside the user's click gesture so browsers NEVER block audio.
- * - Supports Repeat modes (off / all / one), automatic track-ended advancement for queues & playlists,
- *   and Browser Media Session API lockscreen / headset / OS media controls.
  */
 class LungobayHdAudioEngine {
   private audioEl: HTMLAudioElement | null = null;
+  private tagEl: HTMLAudioElement | null = null;
   private listeners = new Set<PlaybackListener>();
   private endedListeners = new Set<EndedListener>();
   private currentTrack: Track | null = null;
@@ -45,6 +48,96 @@ class LungobayHdAudioEngine {
   private repeatMode: RepeatMode = 'all';
   private error: string | null = null;
   private playToken = 0;
+
+  // Lungobay Voice Tag state
+  private voiceTagConfig: VoiceTagConfig = {
+    enabled: true,
+    defaultPosition: 'start',
+    customTagUploaded: false,
+    tagUrl: '/api/platform/voice-tag.wav',
+  };
+  private voiceTagPlaying = false;
+  private endTagPlayedForTrackId: string | null = null;
+  private duckTimer: number | null = null;
+
+  public setVoiceTagConfig(cfg: VoiceTagConfig): void {
+    this.voiceTagConfig = cfg;
+    if (this.tagEl && cfg.tagUrl && !this.tagEl.src.endsWith(cfg.tagUrl)) {
+      this.tagEl.src = cfg.tagUrl;
+      this.tagEl.load();
+    }
+  }
+
+  private ensureTagEl(): HTMLAudioElement | null {
+    if (typeof window === 'undefined') return null;
+    if (!this.tagEl) {
+      const tel = new Audio(this.voiceTagConfig.tagUrl || '/api/platform/voice-tag.wav');
+      tel.preload = 'auto';
+      tel.addEventListener('ended', () => {
+        this.voiceTagPlaying = false;
+        this.restoreMusicVolume();
+        this.emit();
+      });
+      tel.addEventListener('error', () => {
+        this.voiceTagPlaying = false;
+        this.restoreMusicVolume();
+        this.emit();
+      });
+      this.tagEl = tel;
+    }
+    return this.tagEl;
+  }
+
+  private restoreMusicVolume(): void {
+    if (this.duckTimer !== null) {
+      window.clearTimeout(this.duckTimer);
+      this.duckTimer = null;
+    }
+    if (this.audioEl) {
+      this.audioEl.volume = this.muted ? 0 : this.volume;
+    }
+  }
+
+  private triggerOverlayVoiceTag(): void {
+    if (!this.voiceTagConfig.enabled) return;
+    const tel = this.ensureTagEl();
+    if (!tel) return;
+
+    const targetUrl = this.voiceTagConfig.tagUrl || '/api/platform/voice-tag.wav';
+    if (!tel.src.includes(targetUrl)) {
+      tel.src = targetUrl;
+    }
+    tel.muted = this.muted;
+    tel.volume = this.muted ? 0 : Math.min(1, this.volume * 1.05);
+    tel.currentTime = 0;
+
+    // Smoothly duck main track to 42% while Lungobay voice tag plays (~1.3s)
+    if (this.audioEl && !this.muted) {
+      this.audioEl.volume = Math.max(0.15, this.volume * 0.42);
+    }
+    this.voiceTagPlaying = true;
+    this.emit();
+
+    if (this.duckTimer !== null) window.clearTimeout(this.duckTimer);
+    this.duckTimer = window.setTimeout(() => {
+      this.voiceTagPlaying = false;
+      this.restoreMusicVolume();
+      this.emit();
+    }, 1700);
+
+    const p = tel.play();
+    if (p && typeof p.catch === 'function') {
+      p.catch(() => {
+        this.voiceTagPlaying = false;
+        this.restoreMusicVolume();
+      });
+    }
+  }
+
+  private resolveTagPosition(track: Track | null): VoiceTagPosition {
+    if (!track) return this.voiceTagConfig.defaultPosition;
+    return track.voiceTagPosition || this.voiceTagConfig.defaultPosition || 'start';
+  }
 
   private ensureAudioEl(): HTMLAudioElement | null {
     if (typeof window === 'undefined') return null;
@@ -90,6 +183,26 @@ class LungobayHdAudioEngine {
       });
 
       el.addEventListener('timeupdate', () => {
+        // Trigger end-of-track Lungobay voice tag for overlay streams (MP3/M4A/OGG) when ~1.5s remain
+        const tr = this.currentTrack;
+        if (
+          tr &&
+          this.isPlaying &&
+          this.voiceTagConfig.enabled &&
+          !tr.voiceTagBaked &&
+          Number.isFinite(el.duration) &&
+          el.duration > 3
+        ) {
+          const pos = this.resolveTagPosition(tr);
+          if (
+            (pos === 'end' || pos === 'both') &&
+            this.endTagPlayedForTrackId !== tr.id &&
+            el.duration - el.currentTime <= 1.55
+          ) {
+            this.endTagPlayedForTrackId = tr.id;
+            this.triggerOverlayVoiceTag();
+          }
+        }
         this.emit();
       });
 
@@ -196,6 +309,7 @@ class LungobayHdAudioEngine {
       volume: this.volume,
       muted: this.muted,
       repeatMode: this.repeatMode,
+      voiceTagPlaying: this.voiceTagPlaying,
       error: this.error,
     };
   }
@@ -221,6 +335,10 @@ class LungobayHdAudioEngine {
       this.audioEl.muted = muted;
       this.audioEl.volume = muted ? 0 : this.volume;
     }
+    if (this.tagEl) {
+      this.tagEl.muted = muted;
+      this.tagEl.volume = muted ? 0 : this.volume;
+    }
     this.emit();
   }
 
@@ -232,7 +350,11 @@ class LungobayHdAudioEngine {
     }
     if (this.audioEl) {
       this.audioEl.muted = this.muted;
-      this.audioEl.volume = this.muted ? 0 : this.volume;
+      this.audioEl.volume = this.muted ? 0 : this.voiceTagPlaying ? safe * 0.42 : safe;
+    }
+    if (this.tagEl) {
+      this.tagEl.muted = this.muted;
+      this.tagEl.volume = this.muted ? 0 : Math.min(1, safe * 1.05);
     }
     this.emit();
   }
@@ -242,8 +364,21 @@ class LungobayHdAudioEngine {
     if (!el) return;
     if (Number.isFinite(el.duration) && el.duration > 0) {
       el.currentTime = Math.max(0, Math.min(sec, Math.max(0, el.duration - 0.25)));
+      if (this.currentTrack && el.duration - el.currentTime > 3) {
+        this.endTagPlayedForTrackId = null;
+      }
       this.emit();
     }
+  }
+
+  public previewVoiceTag(): void {
+    const tel = this.ensureTagEl();
+    if (!tel) return;
+    tel.src = this.voiceTagConfig.tagUrl || '/api/platform/voice-tag.wav';
+    tel.muted = false;
+    tel.volume = Math.max(0.7, this.volume);
+    tel.currentTime = 0;
+    void tel.play().catch(() => {});
   }
 
   /**
@@ -266,6 +401,7 @@ class LungobayHdAudioEngine {
     el.loop = this.repeatMode === 'one';
 
     if (!isSameTrack) {
+      this.endTagPlayedForTrackId = null;
       el.pause();
       el.src = streamUrl;
       el.currentTime = 0;
@@ -276,6 +412,16 @@ class LungobayHdAudioEngine {
     this.emit();
 
     const playPromise = el.play();
+
+    // For compressed MP3/M4A/OGG tracks, play Lungobay voice tag synchronously in the same gesture!
+    // (PCM WAV tracks already have the voice tag physically baked into the WAV audio on the server.)
+    if (!isSameTrack && this.voiceTagConfig.enabled && !track.voiceTagBaked) {
+      const pos = this.resolveTagPosition(track);
+      if (pos === 'start' || pos === 'both') {
+        this.triggerOverlayVoiceTag();
+      }
+    }
+
     if (playPromise && typeof playPromise.catch === 'function') {
       playPromise.catch((err: unknown) => {
         if (token !== this.playToken) return;
@@ -294,8 +440,13 @@ class LungobayHdAudioEngine {
     this.playToken++;
     this.isPlaying = false;
     this.isBuffering = false;
+    this.voiceTagPlaying = false;
+    this.restoreMusicVolume();
     if (this.audioEl) {
       this.audioEl.pause();
+    }
+    if (this.tagEl) {
+      this.tagEl.pause();
     }
     this.syncMediaSessionPlaybackState();
     this.emit();

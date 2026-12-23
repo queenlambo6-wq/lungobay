@@ -33,6 +33,8 @@ import type {
   ReleaseEP,
   ShowEvent,
   Track,
+  VoiceTagConfig,
+  VoiceTagPosition,
 } from '../src/types';
 
 const DATA_DIR = process.env.VERCEL
@@ -355,7 +357,11 @@ export function initDatabase(): void {
   ensureColumn('tracks', 'audio_sha256', 'TEXT');
   ensureColumn('tracks', 'verified_at', 'TEXT');
   ensureColumn('tracks', 'rejection_reason', 'TEXT');
+  ensureColumn('tracks', 'voice_tag_position', "TEXT NOT NULL DEFAULT 'start'");
   ensureColumn('platform_settings', 'ticket_platform_profit_pct', 'REAL NOT NULL DEFAULT 8.0');
+  ensureColumn('platform_settings', 'voice_tag_enabled', 'INTEGER NOT NULL DEFAULT 1');
+  ensureColumn('platform_settings', 'voice_tag_default_position', "TEXT NOT NULL DEFAULT 'start'");
+  ensureColumn('platform_settings', 'voice_tag_blob_id', 'TEXT');
 
   // Backfill net_amount on legacy seeded payouts
   db.exec(`
@@ -980,6 +986,68 @@ export function updatePlatformFeeConfig(patch: Partial<PlatformFeeConfig>): Plat
   return next;
 }
 
+export function getVoiceTagConfig(): VoiceTagConfig & { blobId: string | null } {
+  const row = db
+    .prepare(
+      "SELECT voice_tag_enabled, voice_tag_default_position, voice_tag_blob_id FROM platform_settings WHERE id = 'default'"
+    )
+    .get() as
+    | {
+        voice_tag_enabled?: number;
+        voice_tag_default_position?: string;
+        voice_tag_blob_id?: string | null;
+      }
+    | undefined;
+
+  const rawPos = row?.voice_tag_default_position;
+  const defaultPosition: VoiceTagPosition =
+    rawPos === 'end' || rawPos === 'both' ? rawPos : 'start';
+  const blobId = row?.voice_tag_blob_id ?? null;
+  let tagFilename: string | undefined;
+  if (blobId) {
+    const meta = db.prepare('SELECT filename FROM media_blobs WHERE id = ?').get(blobId) as
+      | { filename: string }
+      | undefined;
+    tagFilename = meta?.filename;
+  }
+
+  return {
+    enabled: row?.voice_tag_enabled !== 0,
+    defaultPosition,
+    customTagUploaded: Boolean(blobId && tagFilename),
+    tagUrl: `/api/platform/voice-tag.wav${blobId ? `?v=${encodeURIComponent(blobId)}` : ''}`,
+    tagFilename: tagFilename || 'lungobay-voice-tag.wav (Built-In Studio Tag)',
+    blobId: blobId && tagFilename ? blobId : null,
+  };
+}
+
+export function updateVoiceTagConfig(patch: {
+  enabled?: boolean;
+  defaultPosition?: VoiceTagPosition;
+  blobId?: string | null;
+}): VoiceTagConfig & { blobId: string | null } {
+  const cur = getVoiceTagConfig();
+  const nextEnabled = typeof patch.enabled === 'boolean' ? patch.enabled : cur.enabled;
+  const nextPos: VoiceTagPosition =
+    patch.defaultPosition === 'start' ||
+    patch.defaultPosition === 'end' ||
+    patch.defaultPosition === 'both'
+      ? patch.defaultPosition
+      : cur.defaultPosition;
+  const nextBlobId = patch.blobId !== undefined ? patch.blobId : cur.blobId;
+
+  db.prepare(`
+    UPDATE platform_settings
+    SET voice_tag_enabled = ?,
+        voice_tag_default_position = ?,
+        voice_tag_blob_id = ?,
+        updated_at = datetime('now')
+    WHERE id = 'default'
+  `).run(nextEnabled ? 1 : 0, nextPos, nextBlobId);
+
+  return getVoiceTagConfig();
+}
+
 export interface DbUserRow {
   id: string;
   email: string;
@@ -1045,6 +1113,7 @@ export interface DbTrackRow {
   audio_sha256: string | null;
   verified_at: string | null;
   rejection_reason: string | null;
+  voice_tag_position: string | null;
 }
 
 export interface DbTransactionRow {
@@ -1359,6 +1428,21 @@ export function mapTrackRow(row: DbTrackRow): Track {
     audioSha256: row.audio_sha256 ?? undefined,
     verifiedAt: row.verified_at ? formatShortDate(row.verified_at) : undefined,
     rejectionReason: row.rejection_reason ?? undefined,
+    voiceTagPosition:
+      row.voice_tag_position === 'end' || row.voice_tag_position === 'both'
+        ? row.voice_tag_position
+        : 'start',
+    voiceTagBaked: (() => {
+      if (!row.audio_blob_id && !row.audio_url) return true; // HD Studio WAV (baked server-side)
+      if (row.audio_blob_id) {
+        const meta = db
+          .prepare('SELECT mime_type FROM media_blobs WHERE id = ?')
+          .get(row.audio_blob_id) as { mime_type?: string } | undefined;
+        if (meta?.mime_type && meta.mime_type.toLowerCase().includes('wav')) return true;
+      }
+      if (row.audio_url && row.audio_url.toLowerCase().endsWith('.wav')) return true;
+      return false;
+    })(),
   };
 }
 
